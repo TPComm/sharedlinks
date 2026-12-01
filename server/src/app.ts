@@ -114,7 +114,7 @@ function invitePage(config: Config, token: string, invite: { inviter: string | n
   const store = config.appStoreId ? `https://apps.apple.com/app/id${encodeURIComponent(config.appStoreId)}` : "";
   const title = !invite ? "This invite doesn't work anymore" : invite.open ? `${invite.inviter ?? "Someone"} invited you to a chat on Links` : invite.inviter ? `${invite.inviter} invited you to Links` : "You're invited to Links";
   const description = invite
-    ? invite.open ? "Already on Links? Open this link in the app to join the chat. New people need a personal invite for now." : "Share articles, videos, recipes, gift ideas and more, and see who's seen them."
+    ? invite.open ? "Open this link in Links to join the chat. New to Links? Create an account, then open this link again." : "Share articles, videos, recipes, gift ideas and more, and see who's seen them."
     : "It was already used, cancelled, or it expired. Ask for a new one.";
   const banner = invite && config.appStoreId
     ? `<meta name="apple-itunes-app" content="app-id=${escapeHtml(config.appStoreId)}, app-argument=${escapeHtml(`${config.publicUrl}/invite/${token}`)}">`
@@ -172,7 +172,7 @@ function privacyPage(email: string, sessionDays: number): string {
 <ul>
 <li><b>Your account:</b> your email address, display name and profile photo. They come from WorkOS, our sign-in provider, when you first sign in, and you can change your name and photo in the app; a photo you choose is stored on our server. They sign you in, match invites sent to you, and show your friends who sent what.</li>
 <li><b>What you do in Links:</b> the links you send and their notes, your comments, which links you've seen, your reactions, your private favorites, the reports you make and the people you block. For each link the server also fetches its title, author and thumbnail from the link's page.</li>
-<li><b>Invites you send:</b> the email address you invite, if you type one, when the invite expires, and who used it. They let your friend in; cancelling an invite deletes it. Chat invite links let people already on Links join a chat; their token, creator and creation time are stored until someone in the chat turns the link off or resets it (or the chat is deleted).</li>
+<li><b>Invites you send:</b> the email address you invite, if you type one, when the invite expires, and who used it. They start a private chat with your friend; cancelling an invite deletes it. Chat invite links let people already on Links join a chat; their token, creator and creation time are stored until someone in the chat turns the link off or resets it (or the chat is deleted).</li>
 <li><b>Signed-in devices:</b> a scrambled (hashed) copy of each device's sign-in token, with when it was created and last used, and the push notification token Apple gives the app on that device, which the server uses to send it notifications.</li>
 <li><b>Server logs:</b> one line per request, with what was asked for (for example, "mark link 12 seen") and whether it worked, plus messages about errors and events, which can include a link's address or an account's ID. They're used to fix problems.</li>
 <li><b>Server health:</b> the server computer's CPU, memory, disk and network use, once a minute. It's about the server, not about you.</li>
@@ -1046,7 +1046,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       }),
     },
 
-    // Invites (#5): anyone who's in can let a friend in. The link (with its token) is only in the
+    // Personal invites connect two people. The link (with its token) is only in the
     // POST's reply; the server keeps its hash. Only POST /api/auth/token and /api/invites/accept use an invite up.
     "/api/invites": {
       GET: route((_req, me) => json({ invites: accounts.pendingInvites(me) })),

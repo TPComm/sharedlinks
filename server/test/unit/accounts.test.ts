@@ -537,7 +537,7 @@ describe("signIn (WorkOS stub)", () => {
   });
 
   const signer = (over: Partial<Config> = {}) => accounts({ workosClientId: "client_1", workosApi: workos.origin, ...over });
-  // Invites are the only way in: good, team and upper have one sent to their email (by an admin).
+  // Good, team and upper have admin invites sent to their email addresses.
   beforeEach(() => {
     for (const email of ["friend@example.com", "jane.doe@team.test", "bob.smith@team.test"]) signer().createInvite(null, email);
   });
@@ -578,14 +578,15 @@ describe("signIn (WorkOS stub)", () => {
     expect(count("sessions")).toBe(0);
   });
 
-  test("invite-only: no invite, no account and no session", async () => {
-    let e = await authError(signer().signIn("stranger", VERIFIER, ""));
-    expect([e.status, e.message]).toEqual([403, "Links is invite-only. Ask a friend who uses it to invite you, then tap their invite link."]);
-    e = await authError(signer().signIn("stranger", VERIFIER, "", "x".repeat(43)));
-    expect(e.status).toBe(403);
-    e = await authError(signer().signIn("noemail", VERIFIER, ""));
-    expect(e.status).toBe(403);
-    expect([count("users"), count("sessions")]).toEqual([0, 0]);
+  test("no invite or unknown invite: open an account and session without any chats", async () => {
+    const a = signer();
+    const stranger = await a.signIn("stranger", VERIFIER, "");
+    expect(stranger.group_id).toBeNull();
+    expect(a.sessionUser(stranger.token)).toBe("user_04");
+    const missingEmail = await a.signIn("noemail", VERIFIER, "", "x".repeat(43));
+    expect(missingEmail.group_id).toBeNull();
+    expect(a.sessionUser(missingEmail.token)).toBe("user_06");
+    expect([count("users"), count("sessions"), count("group_members")]).toEqual([2, 2, 0]);
   });
 
   test("an invite lets someone in, once, and they stay a member", async () => {
@@ -599,26 +600,28 @@ describe("signIn (WorkOS stub)", () => {
     expect(a.pendingInvites("host")).toEqual([]);
     expect(a.revokeInvite("host", invite.id)).toBe(false); // used, so not revocable
     expect((await a.signIn("stranger", VERIFIER, "")).user.id).toBe("user_04"); // no link needed now
-    // The used link doesn't let anyone else in.
-    expect((await authError(a.signIn("noemail", VERIFIER, "", token))).status).toBe(403);
+    // The used link doesn't connect anyone else to the inviter.
+    expect((await a.signIn("noemail", VERIFIER, "", token)).group_id).toBeNull();
+    expect(rows("SELECT group_id FROM group_members WHERE user_id = 'user_06'")).toEqual([]);
   });
 
   test("an invite sent to an email needs that email verified", async () => {
     const a = signer();
     const { token } = a.createInvite(null, "friend2@team.test");
-    expect((await authError(a.signIn("unverified", VERIFIER, ""))).message).toBe("Verify your email address, then sign in again.");
-    expect((await authError(a.signIn("unverified", VERIFIER, "", token))).message).toBe("Verify your email address, then sign in again.");
-    // Nor does an invite bound to one email let in someone else, even with its link.
-    expect((await authError(a.signIn("stranger", VERIFIER, "", token))).message)
-      .toBe("This invite is for a different email address. Sign in with the one it was sent to.");
-    expect(count("users")).toBe(0);
+    expect((await a.signIn("unverified", VERIFIER, "", token)).group_id).toBeNull();
+    expect(a.pendingInvite(token)).not.toBeNull();
+    expect((await a.signIn("unverified", VERIFIER, "")).group_id).toBeNull();
+    // Nor can someone else redeem an email-bound invite, even with its link.
+    expect((await a.signIn("stranger", VERIFIER, "", token)).group_id).toBeNull();
+    expect(a.pendingInvite(token)).not.toBeNull();
+    expect(count("group_members")).toBe(0);
   });
 
-  test("Hide My Email: the link still works; without it, a hint for members who signed in another way", async () => {
+  test("Hide My Email: the email invite link still works with a verified relay", async () => {
     const a = signer();
     const { token } = a.createInvite(null, "friend2@team.test");
-    expect((await authError(a.signIn("relay", VERIFIER, ""))).message).toContain("you signed in with Hide My Email");
-    expect((await authError(a.signIn("relayUnverified", VERIFIER, "", token))).message).toContain("Verify your email");
+    expect((await a.signIn("relayUnverified", VERIFIER, "", token)).group_id).toBeNull();
+    expect(a.pendingInvite(token)).not.toBeNull();
     expect((await a.signIn("relay", VERIFIER, "", token)).user.id).toBe("user_07");
     expect(a.pendingInvite(token)).toBeNull();
   });

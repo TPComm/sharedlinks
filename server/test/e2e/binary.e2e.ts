@@ -213,8 +213,7 @@ describe("a day with Links", () => {
 
   beforeAll(() => withLogs(async () => {
     server = await startServer("links-server", binary, { cwd, env: env({ DATA_DIR: dataDir }) });
-    await printed(server, "stderr", "warning: nobody is in yet. Run `links-server invite you@example.com`, then sign in with that email.\n");
-    // Invites are the only way in; the admin sends the first ones from the CLI.
+    // Exercise existing admin invites too.
     for (const email of ["alice@example.com", "Bob.Smith@team.test", "new@team.test"]) {
       const run = await cli(dataDir, "invite", email);
       expect(run.code, run.logs()).toBe(0);
@@ -261,8 +260,7 @@ describe("a day with Links", () => {
 
   e2e("starts, says where it is and answers health checks", async () => {
     expect(server.stdout).toContain(`Links API running on ${server.url}/ (sign-in redirect: ${PUBLIC_URL}/auth/callback)`);
-    // Set up, so the only warning is that nobody had an invite yet when it started.
-    expect(server.stderr.match(/warning:.*/g)).toEqual(["warning: nobody is in yet. Run `links-server invite you@example.com`, then sign in with that email."]);
+    expect(server.stderr).not.toContain("warning:");
     const health = await call("/healthz");
     expect([health.status, health.text]).toEqual([200, "ok\n"]);
     const home = await call("/");
@@ -332,13 +330,17 @@ describe("a day with Links", () => {
     db.close();
   });
 
-  e2e("turns away strangers, unverified emails and a wrong PKCE verifier", async () => {
+  e2e("opens sign-ups without granting chat access, and rejects a wrong PKCE verifier", async () => {
     const stranger = await authorize("stranger");
-    expect(await exchange(stranger.code, stranger.verifier))
-      .toMatchObject({ status: 403, data: { error: "Links is invite-only. Ask a friend who uses it to invite you, then tap their invite link." } });
+    const signed = await exchange(stranger.code, stranger.verifier);
+    expect(signed).toMatchObject({ status: 200, data: { group_id: null } });
+    expect(await call("/api/state", { token: signed.data.token }))
+      .toMatchObject({ status: 200, data: { groups: [], links: [] } });
     const unverified = await authorize("unverified");
-    expect(await exchange(unverified.code, unverified.verifier))
-      .toMatchObject({ status: 403, data: { error: "Verify your email address, then sign in again." } });
+    const unverifiedSignIn = await exchange(unverified.code, unverified.verifier);
+    expect(unverifiedSignIn).toMatchObject({ status: 200, data: { group_id: null } });
+    expect(await call("/api/state", { token: unverifiedSignIn.data.token }))
+      .toMatchObject({ status: 200, data: { groups: [], links: [] } });
     // 400, not 401: the app reads 401 as "your session ended" and would hide the message.
     const wrong = await authorize("alice");
     expect(await exchange(wrong.code, pkce().verifier)).toMatchObject({ status: 400, data: { error: "Invalid code verifier." } });
@@ -450,7 +452,7 @@ describe("a day with Links", () => {
 
   e2e("logs one line per request, except inbox polling", async () => {
     await printed(server, "stdout", "POST /api/links 201\n");
-    await printed(server, "stdout", "POST /api/auth/token 403\n");
+    await printed(server, "stdout", "POST /api/auth/token 400\n");
     expect(server.stdout).not.toContain("/api/state");
   });
 
@@ -751,7 +753,7 @@ describe("upgrading a database from the web-app days (v0)", () => {
 });
 
 describe("a server that isn't set up yet", () => {
-  e2e("warns about WORKOS_CLIENT_ID and that nobody is in yet, and ignores a stray .env", async () => {
+  e2e("warns about missing setup and ignores a stray .env", async () => {
     const dir = join(tmp, "unconfigured");
     mkdirSync(dir);
     // Built with --no-compile-autoload-dotenv: a .env in the working directory must not configure it.
@@ -762,7 +764,6 @@ describe("a server that isn't set up yet", () => {
     try {
       await printed(server, "stderr", "warning: WORKOS_CLIENT_ID isn't set, so nobody can sign in.\n");
       await printed(server, "stderr", "warning: APNS_TEAM_ID, APNS_TOPIC and an APNs key (APNS_KEY_ID/APNS_KEY_FILE) aren't all set, so push notifications are off.\n");
-      await printed(server, "stderr", "warning: nobody is in yet. Run `links-server invite you@example.com`, then sign in with that email.\n");
       const unavailable = { status: 503, data: { error: "Sign-in isn't set up on the server (WORKOS_CLIENT_ID)." } };
       expect(await request(server.url, `/auth/authorize?code_challenge=${pkce().challenge}&state=x`)).toMatchObject(unavailable);
       expect(await request(server.url, "/api/auth/token", { body: { code: "c", code_verifier: "v" } })).toMatchObject(unavailable);

@@ -11,7 +11,7 @@ export const changelog: { date: string; changes: { title: string; detail: string
   {
     date: "2026-11-24",
     changes: [
-      { title: "Chat invite links", detail: "Create a link in Chat Info so friends already on Links can join the chat. People new to Links still need a personal invite." },
+      { title: "Chat invite links", detail: "Create a link in Chat Info so friends with a Links account can join the chat." },
     ],
   },
   {

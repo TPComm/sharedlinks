@@ -55,7 +55,7 @@ enum FeatureTour: String, CaseIterable, Identifiable {
                  action: .favorites)
         case .chatInviteLink:
             Page(symbol: "link.badge.plus", title: "Invite Friends to a Chat",
-                 body: "Open a chat's info and create an invite link. Friends already on Links who tap it join the chat. People new to Links still need a personal invite.",
+                 body: "Open a chat's info and create an invite link. Friends can join the chat by opening the link after they’ve created an account.",
                  action: nil)
         case .dailyCatchUp:
             Page(symbol: "bell.badge", title: "Get a Daily Catch-Up",

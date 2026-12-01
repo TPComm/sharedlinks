@@ -322,7 +322,7 @@ private struct ChatInviteLinkSection: View {
             Text("Invite Link")
         } footer: {
             VStack(alignment: .leading) {
-                Text("Anyone already on Links who opens this link joins this chat. People new to Links still need a personal invite.")
+                Text("Anyone with a Links account can open this link to join this chat.")
                 if let failure { Text(failure).foregroundStyle(.red) }
             }
         }

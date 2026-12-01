@@ -9,7 +9,7 @@ iMessage read receipts.
 - **`server/`**: the API, TypeScript on [Bun](https://bun.sh), SQLite, one self-contained binary
 - **`deploy/`**: scripts to run it on a cheap VPS behind Caddy (automatic HTTPS)
 
-Sign-in is [WorkOS AuthKit](https://workos.com/docs/authkit).
+Sign-in is [WorkOS AuthKit](https://workos.com/docs/authkit). Anyone can create an account without an invite.
 
 ## How sharing works
 
@@ -71,7 +71,7 @@ New people get a short **welcome tour** after their first sign-in (Profile → S
 It walks through putting Links at the front of the share sheet, with a practice share that ticks
 itself off, and TipKit tips then point out the gestures once each.
 
-In a chat's info, create and share an **Invite Link** so friends already on Links can join; new people still need a personal invite.
+In a chat's info, create and share an **Invite Link** so friends with a Links account can join. New users can create an account, then open the chat link again to join.
 
 ## Feature tours
 
@@ -109,12 +109,10 @@ New conversations stay SMS, with the iMessage app drawer disabled.
    also add `http://localhost:8000/auth/callback`.
 3. Copy the **Client ID** (and optionally an **API key**; the code exchange also works with PKCE
    alone).
-4. Links is invite-only: signing in to your AuthKit isn't enough, someone has to let you in.
-   Let yourself in first: on the server, `links-server invite you@x.com` prints an invite, and
-   signing in with that (verified) email uses it. This grants access to the app, not to any chats.
-   After that, anyone who's in can let a friend in
-   from the app (**People → Invite a Friend**): the invite link works once, for 7 days, and an
-   invite sent to an email address also lets that (verified) address in without the link. Set
+4. Enable public sign-ups in AuthKit. New accounts start with no chats unless they use a personal
+   invite, which opens a private chat with the inviter. Make one in the app
+   (**People → Invite a Friend**): the link works once, for 7 days. A new user can also start
+   that chat by signing up with the verified email address the invite was sent to. Set
    `APP_STORE_ID` (the app's numeric App Store ID) to show a Smart App Banner on invite pages.
    Servers from before invites had an `ALLOWED_EMAILS` guest list instead: the first start of
    this version keeps everyone already signed up who's still on it (everyone already signed up,
@@ -133,10 +131,10 @@ New conversations stay SMS, with the iMessage app drawer disabled.
 **Sign in with Apple and email invites.** Someone who picks *Hide My Email* signs in with a relay
 address (`…@privaterelay.appleid.com`, and `…@private.icloud.com` for new ones from late 2026), not
 the email you invited, so that invite doesn't match them without its link: have them tap the invite
-link before signing in (an invite's link lets in a relay address even if it was sent to an email),
+link before signing in (an email invite link can be used with a verified relay address),
 or ask them to choose *Share My Email*. Someone already in who later signs in with Hide My Email is
-a different account to WorkOS, so the server turns them away and asks them to sign in the way they
-did before.
+a different account to WorkOS. To get back to their existing chats, they should sign in the way
+they did before.
 
 Deleting an account (`DELETE /api/me` with `WORKOS_API_KEY` set) deletes the WorkOS user too.
 WorkOS's docs don't say whether that also revokes the person's Sign in with Apple tokens, and
@@ -148,7 +146,7 @@ in their Apple Account settings.
 How it fits together: the app opens `/auth/authorize` in `ASWebAuthenticationSession` with a PKCE
 challenge; the server forwards to AuthKit; AuthKit redirects back to `/auth/callback`, which hands
 the code to the app's `sharedlinks://` URL; the app sends the code and its PKCE verifier to
-`/api/auth/token`; the server exchanges them with WorkOS, checks they're in (or have an invite), and returns a
+`/api/auth/token`; the server exchanges them with WorkOS, redeems any applicable personal invite for a new account, and returns a
 long-lived Links session token. The token lives in the keychain under the App Group, so the Share
 Extension and widgets use the same session (no refresh-token races between processes).
 
@@ -228,8 +226,8 @@ WORKOS_CLIENT_ID=client_... \
 That adds swap on small boxes, installs Caddy and automatic security updates, creates a locked-down
 `links` service and a daily database backup (`/var/lib/links/backups`, newest 14 nightly snapshots, plus `photos/` and `report-photos/` copies for every retained snapshot), opens only
 SSH/80/443, then builds the right binary for the VPS's CPU on your Mac and deploys it. Finally set
-`LINKS_SERVER_URL_Release = https:/$()/links.example.com` in `ios/Config.xcconfig`, and let yourself
-in: `sudo -u links sh -c 'set -a && . /etc/links/links.env && DATA_DIR=/var/lib/links /opt/links/links-server invite you@x.com'`.
+`LINKS_SERVER_URL_Release = https:/$()/links.example.com` in `ios/Config.xcconfig`, and create an
+account from the app.
 
 **Updates:** `deploy/deploy.sh root@203.0.113.7` tests, builds, uploads, swaps and health-checks.
 It only ships a clean `main` that matches `origin/main`, and compiles the commit in: `curl
@@ -330,7 +328,8 @@ minute. The heartbeat checks Fluent Bit's Loki output, not the journal input or 
 - `links-server reports` (as the `links` user: `sudo -u links env DATA_DIR=/var/lib/links /opt/links/links-server reports`)
   lists open reports, each with a copy of what was reported then. `links-server reports resolve <id>`
   marks one handled; `--remove` also deletes the comment, or the link and its thumbnail, for everyone. To remove a
-  person, `links-server delete-user <email>`: they're out, and only a new invite lets them back in.
+  person's account, run `links-server delete-user <email>`. This deletes the account and its data;
+  it doesn't prevent that person from signing up again.
 - Blocking is one-way and only for the blocker: they stop seeing the blocked person's links,
   comments, watched marks and reactions (including comment counts and last-comment previews). Notes can only be changed by the link's sender.
 - Notes, comments and display names with a word on the list in `server/src/moderation.ts` are refused. Add
@@ -400,7 +399,7 @@ API endpoints except sign-in need `Authorization: Bearer <session token>`; pages
 | GET | `/share-sheet.webp`, `/queue-widget.webp`, `/link-reactions.webp` | public cropped iPhone screenshots with fictional sample data, embedded in the server binary for the landing page |
 | GET | `/auth/authorize` | `?code_challenge=&state=[&screen_hint=sign-up]` → redirects to AuthKit |
 | GET | `/auth/callback` | AuthKit's redirect; bounces to `sharedlinks://auth/callback?code=…` |
-| POST | `/api/auth/token` | `{code, code_verifier, invite?}` → `{token, user, claimable, group_id}`; `invite` is the token from an invite link, used up here or by `/api/invites/accept`; `group_id` is the chat it took them to (null without one) |
+| POST | `/api/auth/token` | `{code, code_verifier, invite?}` → `{token, user, claimable, group_id}`; new accounts don't need an invite and start without chats unless a personal invite applies. `group_id` is the chat an invite took them to (null without one) |
 | POST | `/api/auth/logout` | ends this session (and removes its device tokens) |
 | POST | `/api/devices` | `{token, env}`: this session's APNs device token (hex), `env` is `sandbox` or `production` → `{ok, push}` (`push`: whether the server sends any). Registering a token again moves it to this session |
 | DELETE | `/api/devices/:token` | forget one of your device tokens |
@@ -447,8 +446,8 @@ API endpoints except sign-in need `Authorization: Bearer <session token>`; pages
 Each link includes `token` (its unguessable share token) and `share_url` (the absolute public `/l/:token` URL).
 `POST /api/invites/accept` also accepts reusable chat invite links: existing Links members join the
 chat (or return to it if already joined), subject to its member cap, without using the link up.
-Reset or disabled links return the same 404 as an expired personal invite. Signing in with a chat
-link never admits new people to Links; they need a personal invite for now.
+Reset or disabled links return the same 404 as an expired personal invite. Signing up with a
+reusable chat link doesn't join the chat; once signed in, open the link again to join.
 Adding a `share_url` from this server adds the original URL, with duplicate detection within the destination chat.
 Anyone with that URL can view its title and thumbnail and open the original URL, without seeing the inbox.
 Each link also includes `comment_count` and `last_comment: {person, snippet, at} | null`, scoped to
@@ -461,7 +460,7 @@ Edits, deletions and reports stay silent. Posting a comment marks the link seen 
 first comment on someone else's unseen link leaves the author's Queue and lowers their badge. Other
 members' counts and badges don't change; the app tracks read threads locally.
 
-Admin: `links-server invite [email]` admits a new account without any chats.
+Admin: `links-server invite [email]` issues a personal invite without an inviter or chat.
 `links-server mint-session <email> [name]` is the trusted local development shortcut and puts newly
 minted accounts in Everyone. Other commands: `links-server delete-user <email>` (what the app's Delete Account does),
 `links-server claim [<email> <legacy name>]` (list legacy people, or let that account claim one),

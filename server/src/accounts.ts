@@ -167,7 +167,7 @@ export class Accounts {
   }
 
   /**
-   * The invite that lets this person in, if any: the link's token (bound to their email, if it names
+   * The personal invite to redeem, if any: the link's token (bound to their email, if it names
    * one), or else one sent to their email. An email only counts once WorkOS has verified it.
    */
   private findInvite(token: string, email: string, verified: boolean): InviteRow | null {
@@ -511,11 +511,11 @@ export class Accounts {
     const name = [user.first_name, titleCase((email.split("@")[0] ?? "").replace(/\./g, " "))]
       .find((n) => n && this.allowsName(n)) ?? "Someone";
     const avatar = user.profile_picture_url || null;
-    // One transaction: two phones redeeming the same invite can't both get in on it.
+    // One transaction: two phones can't redeem the same personal invite.
     const groupId = this.db.transaction((): number | null => {
+      this.upsertUser(user.id, email, name, avatar);
+      this.db.run("UPDATE users SET email_verified = ? WHERE id = ?", [user.email_verified ? 1 : 0, user.id]);
       if (this.isMember(user.id)) {
-        this.upsertUser(user.id, email, name, avatar);
-        this.db.run("UPDATE users SET email_verified = ? WHERE id = ?", [user.email_verified ? 1 : 0, user.id]);
         if (!inviteToken) return null;
         // Already in: the link still takes them to its chat, but a link that doesn't work stops no one signing in.
         try {
@@ -526,24 +526,9 @@ export class Accounts {
         }
       }
       const invite = this.findInvite(inviteToken, email, !!user.email_verified);
-      if (!invite) {
-        if (!user.email_verified && email && this.findInvite(inviteToken, email, true)) {
-          throw new AuthError("Verify your email address, then sign in again.", 403);
-        }
-        if (this.openInvite(inviteToken)) {
-          throw new AuthError("Chat invite links only work for people already on Links for now. Ask a friend for a personal invite.", 403);
-        }
-        if (inviteToken && this.pendingInvite(inviteToken)?.email) {
-          throw new AuthError("This invite is for a different email address. Sign in with the one it was sent to.", 403);
-        }
-        if (appleRelay(email)) {
-          throw new AuthError("Links is invite-only, and you signed in with Hide My Email. If you're already in, sign in the way you did before; if not, tap a friend's invite link first.", 403);
-        }
-        throw new AuthError("Links is invite-only. Ask a friend who uses it to invite you, then tap their invite link.", 403);
-      }
-      this.upsertUser(user.id, email, name, avatar);
-      this.db.run("UPDATE users SET email_verified = ? WHERE id = ?", [user.email_verified ? 1 : 0, user.id]);
-      const group = this.admit(user.id, invite);
+      this.admit(user.id);
+      if (!invite) return null;
+      const group = invite.invited_by ? ensureDirectChat(this.db, invite.invited_by, user.id) : null;
       this.useUp(invite, user.id, group);
       console.log(`invite ${invite.id} from ${invite.invited_by ?? "admin"} used by ${user.id}`);
       return group;
@@ -552,16 +537,10 @@ export class Accounts {
     return { token: this.newSession(user.id), ...this.mePayload(user.id), group_id: groupId };
   }
 
-  /** An invite never gives access to a group; only the local mint-session command seeds Everyone. */
-  private admit(userId: string, invite?: InviteRow): number | null {
+  private admit(userId: string) {
     this.db.run("UPDATE users SET member = 1 WHERE id = ?", [userId]);
     // An account from before invites that wasn't let in was still put in the default chat by v8.
     this.db.run("DELETE FROM group_members WHERE user_id = ?", [userId]);
-    if (invite) return invite.invited_by ? ensureDirectChat(this.db, invite.invited_by, userId) : null;
-    const group = defaultGroup(this.db);
-    this.db.run("INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)", [group, userId, now()]);
-    ensureDirectChatsFor(this.db, userId, group);
-    return group;
   }
 
   /**
@@ -634,7 +613,12 @@ export class Accounts {
     this.upsertUser(id, email, name || titleCase(email.split("@")[0] ?? "Someone"), null);
     this.db.run("UPDATE users SET email_verified = 1 WHERE id = ?", [id]); // the admin minting it vouches for the email
     this.db.transaction(() => {
-      if (!this.isMember(id)) this.admit(id); // and for them
+      if (!this.isMember(id)) {
+        this.admit(id);
+        const group = defaultGroup(this.db);
+        this.db.run("INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)", [group, id, now()]);
+        ensureDirectChatsFor(this.db, id, group);
+      }
     }).immediate();
     return this.newSession(id);
   }
