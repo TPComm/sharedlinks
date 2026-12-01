@@ -121,9 +121,8 @@ function invitePage(config: Config, token: string, invite: { inviter: string | n
     : "";
   const steps = invite?.open ? `<p><a class="button" href="${escapeHtml(appLink)}">Open in Links</a></p>` : invite
     ? `<ol><li>${store ? `<a href="${escapeHtml(store)}">Get Links</a>` : "Install Links"} on your iPhone.</li>
-<li>Come back here and tap <b>Open in Links</b>, then sign in.</li></ol>
-<p><a class="button" href="${escapeHtml(appLink)}">Open in Links</a></p>
-<p class="small">${invite?.inviter ? `If ${escapeHtml(invite.inviter)} sent the invite to your email address` : "If the invite was sent to your email address"}, signing in with it works even without this link.</p>`
+<li>Come back here and tap <b>Open in Links</b>. Sign in or create an account if asked.</li></ol>
+<p><a class="button" href="${escapeHtml(appLink)}">Open in Links</a></p>`
     : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -131,8 +130,7 @@ function invitePage(config: Config, token: string, invite: { inviter: string | n
 <meta property="og:title" content="${escapeHtml(title)}"><meta property="og:description" content="${escapeHtml(description)}">
 <meta property="og:site_name" content="Links"><meta property="og:image" content="${escapeHtml(`${config.publicUrl}/icon.png`)}">
 <style>body{font:17px/1.5 -apple-system,system-ui,sans-serif;max-width:30em;margin:3em auto;padding:0 1em}
-.button{display:inline-block;background:#1f9d55;color:#fff;padding:.6em 1.4em;border-radius:2em;text-decoration:none;font-weight:600}
-.small{color:#666;font-size:15px}</style></head>
+.button{display:inline-block;background:#1f9d55;color:#fff;padding:.6em 1.4em;border-radius:2em;text-decoration:none;font-weight:600}</style></head>
 <body><img src="/icon.png" width="72" height="72" alt="" style="border-radius:16px"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(description)}</p>${steps}
 </body></html>
 `;

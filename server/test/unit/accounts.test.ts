@@ -617,6 +617,19 @@ describe("signIn (WorkOS stub)", () => {
     expect(count("group_members")).toBe(0);
   });
 
+  test("a verified email and its invite link open only the inviter's chat on first sign-in", async () => {
+    const a = signer();
+    a.upsertUser("host", "host@example.com", "Host", null);
+    db.run("UPDATE users SET member = 1 WHERE id = 'host'");
+    const { token } = a.createInvite("host", "stranger@evil.test");
+    const signed = await a.signIn("stranger", VERIFIER, "", token);
+    expect(signed.group_id).toBeNumber();
+    expect(db.query("SELECT user_id FROM group_members WHERE group_id = ? ORDER BY user_id").all(signed.group_id))
+      .toEqual([{ user_id: "host" }, { user_id: signed.user.id }]);
+    expect(count("group_members")).toBe(2);
+    expect(a.pendingInvite(token)).toBeNull();
+  });
+
   test("Hide My Email: the email invite link still works with a verified relay", async () => {
     const a = signer();
     const { token } = a.createInvite(null, "friend2@team.test");

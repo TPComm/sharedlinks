@@ -55,7 +55,7 @@ if (command === "mint-session") {
     const days = Math.round((invite.expires_at - invite.created_at) / 86400);
     console.log(`${config.publicUrl}/invite/${token}`);
     console.error(invite.email
-      ? `works for ${days} days; signing in with ${invite.email} (verified) uses it even without the link`
+      ? `works for ${days} days, once; open the link and sign in with ${invite.email} (verified)`
       : `works for ${days} days, once, for whoever signs in with it`);
   } catch (e) {
     if (!(e instanceof BadRequest)) throw e;

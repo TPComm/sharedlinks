@@ -207,6 +207,7 @@ describe("a day with Links", () => {
   let server: Server;
   const alice = { token: "", id: "" };
   const bob = { token: "", id: "" };
+  const adminInvites = new Map<string, string>();
   let shared = 0;
   let tiktok = 0;
   const call = (path: string, opts?: Parameters<typeof request>[2]) => request(server.url, path, opts);
@@ -218,7 +219,8 @@ describe("a day with Links", () => {
       const run = await cli(dataDir, "invite", email);
       expect(run.code, run.logs()).toBe(0);
       expect(run.stdout).toMatch(new RegExp(`^${PUBLIC_URL}/invite/[A-Za-z0-9_-]{43}\n$`));
-      expect(run.stderr).toContain(`signing in with ${email.toLowerCase()} (verified) uses it even without the link`);
+      expect(run.stderr).toContain(`open the link and sign in with ${email.toLowerCase()} (verified)`);
+      adminInvites.set(email.toLowerCase(), new URL(run.stdout.trim()).pathname.split("/invite/")[1]!);
     }
   }), 30_000);
 
@@ -248,12 +250,12 @@ describe("a day with Links", () => {
     return { endpoint: authkit.origin + authkit.pathname, params, state, challenge, verifier, code: callback.searchParams.get("code")! };
   }
 
-  const exchange = (code: string, verifier: string) =>
-    call("/api/auth/token", { body: { code, code_verifier: verifier }, headers: { "User-Agent": "Links/1.0 (e2e)" } });
+  const exchange = (code: string, verifier: string, invite?: string) =>
+    call("/api/auth/token", { body: { code, code_verifier: verifier, invite }, headers: { "User-Agent": "Links/1.0 (e2e)" } });
 
-  async function signIn(person: string) {
+  async function signIn(person: string, invite?: string) {
     const { code, verifier } = await authorize(person);
-    const res = await exchange(code, verifier);
+    const res = await exchange(code, verifier, invite);
     expect(res.status, res.text).toBe(200);
     return res.data;
   }
@@ -318,9 +320,13 @@ describe("a day with Links", () => {
     });
     Object.assign(alice, { token: res.data.token, id: res.data.user.id });
 
-    // Invited by email. No first name, so the name comes from the email.
-    const b = await signIn("bob");
+    // Signing in with a verified email alone leaves its invite available.
+    expect((await call(`/invite/${adminInvites.get("alice@example.com")}`)).status).toBe(200);
+    // Signed in from an admin invite link. No first name, so the name comes from the email.
+    const bobInvite = adminInvites.get("bob.smith@team.test")!;
+    const b = await signIn("bob", bobInvite);
     expect(b.user).toEqual({ id: "user_01BOB", name: "Bob Smith", avatar: null, email: "bob.smith@team.test" });
+    expect((await call(`/invite/${bobInvite}`)).status).toBe(404);
     Object.assign(bob, { token: b.token, id: b.user.id });
     for (const person of [alice, bob]) {
       expect((await call("/api/state", { token: person.token })).data).toMatchObject({ groups: [], links: [] });

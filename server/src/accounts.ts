@@ -166,21 +166,13 @@ export class Accounts {
     return added;
   }
 
-  /**
-   * The personal invite to redeem, if any: the link's token (bound to their email, if it names
-   * one), or else one sent to their email. An email only counts once WorkOS has verified it.
-   */
+  /** Find the personal invite from the opened link. Email-bound invites require verification. */
   private findInvite(token: string, email: string, verified: boolean): InviteRow | null {
-    const t = now();
-    if (token && INVITE_TOKEN_RE.test(token)) {
-      const row = this.db.query("SELECT * FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?")
-        .get(sha256(token), t) as InviteRow | null;
-      // Hide My Email: the link was sent to them, but Apple signs them in with a relay address.
-      if (row && (!row.email || (verified && (row.email.toLowerCase() === email.toLowerCase() || appleRelay(email))))) return row;
-    }
-    if (!email || !verified) return null;
-    return this.db.query("SELECT * FROM invites WHERE email = ? COLLATE NOCASE AND used_at IS NULL AND expires_at > ? ORDER BY created_at LIMIT 1")
-      .get(email, t) as InviteRow | null;
+    if (!INVITE_TOKEN_RE.test(token)) return null;
+    const row = this.db.query("SELECT * FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?")
+      .get(sha256(token), now()) as InviteRow | null;
+    // Hide My Email: the link was sent to them, but Apple signs them in with a relay address.
+    return row && (!row.email || (verified && (row.email.toLowerCase() === email.toLowerCase() || appleRelay(email)))) ? row : null;
   }
 
   mePayload(userId: string) {

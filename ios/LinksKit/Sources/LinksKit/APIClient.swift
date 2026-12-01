@@ -302,7 +302,7 @@ public struct APIClient: Sendable {
         return r.invites
     }
 
-    /// A new invite, with its link. A new user can redeem it by signing up with the verified `email`.
+    /// A new invite, with its link. If `email` is set, the recipient still needs to open the link.
     /// `groupID` is the chat they join; without it they get a chat with just me.
     public func createInvite(email: String? = nil, groupID: Int? = nil) async throws -> Invite {
         var body: [String: Any] = [:]

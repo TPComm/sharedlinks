@@ -109,10 +109,10 @@ New conversations stay SMS, with the iMessage app drawer disabled.
    also add `http://localhost:8000/auth/callback`.
 3. Copy the **Client ID** (and optionally an **API key**; the code exchange also works with PKCE
    alone).
-4. Enable public sign-ups in AuthKit. New accounts start with no chats unless they use a personal
-   invite, which opens a private chat with the inviter. Make one in the app
-   (**People → Invite a Friend**): the link works once, for 7 days. A new user can also start
-   that chat by signing up with the verified email address the invite was sent to. Set
+4. Enable public sign-ups in AuthKit. New accounts start with no chats unless they open a personal
+   invite link, which starts a private chat with the inviter. Make one in the app
+   (**People → Invite a Friend**): the link works once, for 7 days. Invite recipients must open the
+   link, even if signing in with the verified email address the invite was sent to. Set
    `APP_STORE_ID` (the app's numeric App Store ID) to show a Smart App Banner on invite pages.
    Servers from before invites had an `ALLOWED_EMAILS` guest list instead: the first start of
    this version keeps everyone already signed up who's still on it (everyone already signed up,
@@ -130,9 +130,8 @@ New conversations stay SMS, with the iMessage app drawer disabled.
 
 **Sign in with Apple and email invites.** Someone who picks *Hide My Email* signs in with a relay
 address (`…@privaterelay.appleid.com`, and `…@private.icloud.com` for new ones from late 2026), not
-the email you invited, so that invite doesn't match them without its link: have them tap the invite
-link before signing in (an email invite link can be used with a verified relay address),
-or ask them to choose *Share My Email*. Someone already in who later signs in with Hide My Email is
+the email you invited. They can still open the invite link and redeem it with a verified relay
+address. Someone already in who later signs in with Hide My Email is
 a different account to WorkOS. To get back to their existing chats, they should sign in the way
 they did before.
 
@@ -146,7 +145,7 @@ in their Apple Account settings.
 How it fits together: the app opens `/auth/authorize` in `ASWebAuthenticationSession` with a PKCE
 challenge; the server forwards to AuthKit; AuthKit redirects back to `/auth/callback`, which hands
 the code to the app's `sharedlinks://` URL; the app sends the code and its PKCE verifier to
-`/api/auth/token`; the server exchanges them with WorkOS, redeems any applicable personal invite for a new account, and returns a
+`/api/auth/token`; the server exchanges them with WorkOS, redeems a valid invite if the app sends its link token, and returns a
 long-lived Links session token. The token lives in the keychain under the App Group, so the Share
 Extension and widgets use the same session (no refresh-token races between processes).
 
@@ -399,7 +398,7 @@ API endpoints except sign-in need `Authorization: Bearer <session token>`; pages
 | GET | `/share-sheet.webp`, `/queue-widget.webp`, `/link-reactions.webp` | public cropped iPhone screenshots with fictional sample data, embedded in the server binary for the landing page |
 | GET | `/auth/authorize` | `?code_challenge=&state=[&screen_hint=sign-up]` → redirects to AuthKit |
 | GET | `/auth/callback` | AuthKit's redirect; bounces to `sharedlinks://auth/callback?code=…` |
-| POST | `/api/auth/token` | `{code, code_verifier, invite?}` → `{token, user, claimable, group_id}`; new accounts don't need an invite and start without chats unless a personal invite applies. `group_id` is the chat an invite took them to (null without one) |
+| POST | `/api/auth/token` | `{code, code_verifier, invite?}` → `{token, user, claimable, group_id}`; new accounts start without chats unless they redeem a personal invite via its link token. `group_id` is the chat they joined through the invite (null without one) |
 | POST | `/api/auth/logout` | ends this session (and removes its device tokens) |
 | POST | `/api/devices` | `{token, env}`: this session's APNs device token (hex), `env` is `sandbox` or `production` → `{ok, push}` (`push`: whether the server sends any). Registering a token again moves it to this session |
 | DELETE | `/api/devices/:token` | forget one of your device tokens |
