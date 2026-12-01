@@ -68,6 +68,13 @@ curl -fsS "$url/healthz" >/dev/null || { echo "error: the server didn't answer o
 echo "Links server for UI tests: $url"
 
 mint() { (cd "$server_dir" && env "${server_env[@]}" bun --no-env-file src/main.ts mint-session "$@"); }
+# Remove the no-chats account from Everyone before minting other users so it gets no direct chats.
+no_chats_token="$(mint no-chats@e2e.test 'No Chats')"
+bun --no-env-file -e '
+  import { Database } from "bun:sqlite";
+  const db = new Database(process.argv[1], { strict: true });
+  db.run("DELETE FROM group_members WHERE user_id = (SELECT id FROM users WHERE email = ?)", ["no-chats@e2e.test"]);
+' "$tmp/data/links.db" >/dev/null
 me_token="$(mint me@e2e.test Me)"
 friend_token="$(mint friend@e2e.test Friend)"
 # A second session of "me" for the sign-out test, which ends the session it signs out of.
@@ -351,6 +358,7 @@ run_tests() {
     export TEST_RUNNER_LINKS_FRIEND_TOKEN="$friend_token"
     export TEST_RUNNER_LINKS_SPARE_TOKEN="$spare_token"
     export TEST_RUNNER_LINKS_DELETABLE_TOKEN="$deletable_token"
+    export TEST_RUNNER_LINKS_NO_CHATS_TOKEN="$no_chats_token"
     if [[ -n "$xctestrun" ]]; then
       python3 "$ios/scripts/ui-test-xctestrun.py" "$xctestrun" "$xctestrun_copy" || exit 1
     fi

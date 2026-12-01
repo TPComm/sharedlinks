@@ -426,6 +426,9 @@ describe("auth", () => {
     expect(await call("/api/state", { token })).toMatchObject({
       status: 200, data: { groups: [], links: [], users: [{ id: signup.data.user.id }] },
     });
+    expect(await call("/api/links", { token, body: { url: "https://example.com" } })).toMatchObject({
+      status: 400, data: { error: "Start a chat to send links." },
+    });
     expect((await call("/api/invites", { token, body: {} })).status).toBe(201);
     const bad = await signIn("good", "w".repeat(43));
     expect(bad.status).toBe(400); // not 401, which the app would read as "signed out"
