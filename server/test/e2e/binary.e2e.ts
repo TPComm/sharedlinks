@@ -207,19 +207,20 @@ describe("a day with Links", () => {
   let server: Server;
   const alice = { token: "", id: "" };
   const bob = { token: "", id: "" };
+  const adminInvites = new Map<string, string>();
   let shared = 0;
   let tiktok = 0;
   const call = (path: string, opts?: Parameters<typeof request>[2]) => request(server.url, path, opts);
 
   beforeAll(() => withLogs(async () => {
     server = await startServer("links-server", binary, { cwd, env: env({ DATA_DIR: dataDir }) });
-    await printed(server, "stderr", "warning: nobody is in yet. Run `links-server invite you@example.com`, then sign in with that email.\n");
-    // Invites are the only way in; the admin sends the first ones from the CLI.
+    // Exercise existing admin invites too.
     for (const email of ["alice@example.com", "Bob.Smith@team.test", "new@team.test"]) {
       const run = await cli(dataDir, "invite", email);
       expect(run.code, run.logs()).toBe(0);
       expect(run.stdout).toMatch(new RegExp(`^${PUBLIC_URL}/invite/[A-Za-z0-9_-]{43}\n$`));
-      expect(run.stderr).toContain(`signing in with ${email.toLowerCase()} (verified) uses it even without the link`);
+      expect(run.stderr).toContain(`open the link and sign in with ${email.toLowerCase()} (verified)`);
+      adminInvites.set(email.toLowerCase(), new URL(run.stdout.trim()).pathname.split("/invite/")[1]!);
     }
   }), 30_000);
 
@@ -249,20 +250,19 @@ describe("a day with Links", () => {
     return { endpoint: authkit.origin + authkit.pathname, params, state, challenge, verifier, code: callback.searchParams.get("code")! };
   }
 
-  const exchange = (code: string, verifier: string) =>
-    call("/api/auth/token", { body: { code, code_verifier: verifier }, headers: { "User-Agent": "Links/1.0 (e2e)" } });
+  const exchange = (code: string, verifier: string, invite?: string) =>
+    call("/api/auth/token", { body: { code, code_verifier: verifier, invite }, headers: { "User-Agent": "Links/1.0 (e2e)" } });
 
-  async function signIn(person: string) {
+  async function signIn(person: string, invite?: string) {
     const { code, verifier } = await authorize(person);
-    const res = await exchange(code, verifier);
+    const res = await exchange(code, verifier, invite);
     expect(res.status, res.text).toBe(200);
     return res.data;
   }
 
   e2e("starts, says where it is and answers health checks", async () => {
     expect(server.stdout).toContain(`Links API running on ${server.url}/ (sign-in redirect: ${PUBLIC_URL}/auth/callback)`);
-    // Set up, so the only warning is that nobody had an invite yet when it started.
-    expect(server.stderr.match(/warning:.*/g)).toEqual(["warning: nobody is in yet. Run `links-server invite you@example.com`, then sign in with that email."]);
+    expect(server.stderr).not.toContain("warning:");
     const health = await call("/healthz");
     expect([health.status, health.text]).toEqual([200, "ok\n"]);
     const home = await call("/");
@@ -320,9 +320,13 @@ describe("a day with Links", () => {
     });
     Object.assign(alice, { token: res.data.token, id: res.data.user.id });
 
-    // Invited by email. No first name, so the name comes from the email.
-    const b = await signIn("bob");
+    // Signing in with a verified email alone leaves its invite available.
+    expect((await call(`/invite/${adminInvites.get("alice@example.com")}`)).status).toBe(200);
+    // Signed in from an admin invite link. No first name, so the name comes from the email.
+    const bobInvite = adminInvites.get("bob.smith@team.test")!;
+    const b = await signIn("bob", bobInvite);
     expect(b.user).toEqual({ id: "user_01BOB", name: "Bob Smith", avatar: null, email: "bob.smith@team.test" });
+    expect((await call(`/invite/${bobInvite}`)).status).toBe(404);
     Object.assign(bob, { token: b.token, id: b.user.id });
     for (const person of [alice, bob]) {
       expect((await call("/api/state", { token: person.token })).data).toMatchObject({ groups: [], links: [] });
@@ -332,13 +336,17 @@ describe("a day with Links", () => {
     db.close();
   });
 
-  e2e("turns away strangers, unverified emails and a wrong PKCE verifier", async () => {
+  e2e("opens sign-ups without granting chat access, and rejects a wrong PKCE verifier", async () => {
     const stranger = await authorize("stranger");
-    expect(await exchange(stranger.code, stranger.verifier))
-      .toMatchObject({ status: 403, data: { error: "Links is invite-only. Ask a friend who uses it to invite you, then tap their invite link." } });
+    const signed = await exchange(stranger.code, stranger.verifier);
+    expect(signed).toMatchObject({ status: 200, data: { group_id: null } });
+    expect(await call("/api/state", { token: signed.data.token }))
+      .toMatchObject({ status: 200, data: { groups: [], links: [] } });
     const unverified = await authorize("unverified");
-    expect(await exchange(unverified.code, unverified.verifier))
-      .toMatchObject({ status: 403, data: { error: "Verify your email address, then sign in again." } });
+    const unverifiedSignIn = await exchange(unverified.code, unverified.verifier);
+    expect(unverifiedSignIn).toMatchObject({ status: 200, data: { group_id: null } });
+    expect(await call("/api/state", { token: unverifiedSignIn.data.token }))
+      .toMatchObject({ status: 200, data: { groups: [], links: [] } });
     // 400, not 401: the app reads 401 as "your session ended" and would hide the message.
     const wrong = await authorize("alice");
     expect(await exchange(wrong.code, pkce().verifier)).toMatchObject({ status: 400, data: { error: "Invalid code verifier." } });
@@ -450,7 +458,7 @@ describe("a day with Links", () => {
 
   e2e("logs one line per request, except inbox polling", async () => {
     await printed(server, "stdout", "POST /api/links 201\n");
-    await printed(server, "stdout", "POST /api/auth/token 403\n");
+    await printed(server, "stdout", "POST /api/auth/token 400\n");
     expect(server.stdout).not.toContain("/api/state");
   });
 
@@ -751,7 +759,7 @@ describe("upgrading a database from the web-app days (v0)", () => {
 });
 
 describe("a server that isn't set up yet", () => {
-  e2e("warns about WORKOS_CLIENT_ID and that nobody is in yet, and ignores a stray .env", async () => {
+  e2e("warns about missing setup and ignores a stray .env", async () => {
     const dir = join(tmp, "unconfigured");
     mkdirSync(dir);
     // Built with --no-compile-autoload-dotenv: a .env in the working directory must not configure it.
@@ -762,7 +770,6 @@ describe("a server that isn't set up yet", () => {
     try {
       await printed(server, "stderr", "warning: WORKOS_CLIENT_ID isn't set, so nobody can sign in.\n");
       await printed(server, "stderr", "warning: APNS_TEAM_ID, APNS_TOPIC and an APNs key (APNS_KEY_ID/APNS_KEY_FILE) aren't all set, so push notifications are off.\n");
-      await printed(server, "stderr", "warning: nobody is in yet. Run `links-server invite you@example.com`, then sign in with that email.\n");
       const unavailable = { status: 503, data: { error: "Sign-in isn't set up on the server (WORKOS_CLIENT_ID)." } };
       expect(await request(server.url, `/auth/authorize?code_challenge=${pkce().challenge}&state=x`)).toMatchObject(unavailable);
       expect(await request(server.url, "/api/auth/token", { body: { code: "c", code_verifier: "v" } })).toMatchObject(unavailable);

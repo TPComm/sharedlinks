@@ -687,7 +687,7 @@ public struct CatchUp: Codable, Sendable, Equatable {
 /// An invite I sent that nobody has used yet (GET /api/invites).
 public struct Invite: Codable, Sendable, Hashable, Identifiable {
     public let id: Int
-    /// Who it's for, if I said: that verified address gets in even without the link.
+    /// The email the invite link is addressed to, if specified.
     public var email: String?
     public var createdAt: Date
     public var expiresAt: Date

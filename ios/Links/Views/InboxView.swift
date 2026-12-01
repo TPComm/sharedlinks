@@ -142,6 +142,7 @@ private struct ActivityButton: View {
 
 struct LinkList: View {
     @Environment(AppModel.self) private var model
+    @State private var inviting = false
     let filter: InboxFilter
     let query: String
     let tab: InboxTab
@@ -180,6 +181,9 @@ struct LinkList: View {
         .overlay {
             if links.isEmpty { emptyState }
         }
+        .sheet(isPresented: $inviting, onDismiss: { model.showTourIfNeeded() }) {
+            InviteSheet()
+        }
         .safeAreaInset(edge: .bottom) {
             if model.isOffline {
                 Label("Offline. Showing what was here last.", systemImage: "wifi.slash")
@@ -205,6 +209,15 @@ struct LinkList: View {
                 Text("Links sent to this chat show up here.")
             } actions: {
                 Button("New Link") { model.showAddSheet = true }
+                    .buttonStyle(.borderedProminent)
+            }
+        } else if model.inbox.groups.isEmpty && model.inbox.links.isEmpty {
+            ContentUnavailableView {
+                Label("No Chats Yet", systemImage: "bubble.left.and.bubble.right")
+            } description: {
+                Text("Invite a friend to start sharing links.")
+            } actions: {
+                Button("Invite a Friend") { inviting = true }
                     .buttonStyle(.borderedProminent)
             }
         } else if model.inbox.links.isEmpty {

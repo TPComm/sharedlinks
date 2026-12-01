@@ -44,7 +44,6 @@ if (command === "mint-session") {
   console.log(new Accounts(db, config).mintSession(email, name.join(" ") || undefined));
   db.close();
 } else if (command === "invite") {
-  // Invites are the only way in, so this is how the first person (and anyone else, by email) gets one.
   const [email, ...extra] = rest;
   if (extra.length || email?.startsWith("--")) {
     console.error("usage: links-server invite [email]");
@@ -56,7 +55,7 @@ if (command === "mint-session") {
     const days = Math.round((invite.expires_at - invite.created_at) / 86400);
     console.log(`${config.publicUrl}/invite/${token}`);
     console.error(invite.email
-      ? `works for ${days} days; signing in with ${invite.email} (verified) uses it even without the link`
+      ? `works for ${days} days, once; open the link and sign in with ${invite.email} (verified)`
       : `works for ${days} days, once, for whoever signs in with it`);
   } catch (e) {
     if (!(e instanceof BadRequest)) throw e;
@@ -247,12 +246,9 @@ if (command === "mint-session") {
     console.warn("warning: APNS_TEAM_ID, APNS_TOPIC and an APNs key (APNS_KEY_ID/APNS_KEY_FILE) aren't all set, so push notifications are off.");
   }
   if (config.legacyAllowedEmails.length) {
-    console.warn("note: ALLOWED_EMAILS is only read once, to keep those already signed up who are on it; invites are the only way in now, so it can go.");
+    console.warn("note: ALLOWED_EMAILS is only used by the legacy accounts migration and does not restrict sign-ups.");
   }
   const { app, server } = startServer(config);
-  if (!app.db.query("SELECT 1 FROM users WHERE member = 1").get()) {
-    console.warn("warning: nobody is in yet. Run `links-server invite you@example.com`, then sign in with that email.");
-  }
   console.log(`Links API running on ${server.url} (sign-in redirect: ${config.publicUrl}/auth/callback)`);
   let stopping = false;
   for (const signal of ["SIGINT", "SIGTERM"] as const) {

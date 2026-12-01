@@ -117,7 +117,7 @@ ${banner}`,
         <h1 id="headline">Good finds.<br>Better <em>together.</em></h1>
         <p class="intro">The recipe. That video. The article you’d love.<br>A little shared inbox for the links you send each other, ready when you are.</p>
         <div class="actions"><a class="button" href="${escapeHtml(appUrl)}">Open in Links ${arrow}</a>${store}</div>
-        <p class="availability">Made for iPhone. Already have the app? Open it above.<br>New here? Links is invite-only. Ask a friend who uses it for an invite.</p>
+        <p class="availability">Made for iPhone. Already have the app? Open it above.<br>New here? Create an account in the app.</p>
       </div>
       <figure class="preview">
         <div class="iphone">

@@ -57,7 +57,7 @@ final class FeatureTourUITests: XCTestCase {
         XCTAssert(app.buttons["featureTour.action.favorites"].exists)
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Invite Friends to a Chat"))
-        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Friends already on Links who tap it join the chat.")).firstMatch.exists)
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Friends can join the chat by opening the link after they’ve created an account.")).firstMatch.exists)
         XCTAssertEqual(progress.label, "Page 9 of 12")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Get a Daily Catch-Up"))

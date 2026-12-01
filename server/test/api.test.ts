@@ -72,7 +72,7 @@ let baseConfig: ReturnType<typeof configFromEnv>;
 let flakyUp = false;
 const workosRequests: Record<string, any>[] = [];
 
-/** A stand-in for api.workos.com. Codes: good / stranger / unverified. */
+/** A stand-in for api.workos.com. */
 const fakeWorkOS = Bun.serve({
   port: 0,
   routes: {
@@ -87,11 +87,13 @@ const fakeWorkOS = Bun.serve({
           good: { id: "user_01FRIEND", email: "friend@example.com", email_verified: true, first_name: "Riley", profile_picture_url: "https://example.com/r.png" },
           domain: { id: "user_01TEAM", email: "jane.doe@team.test", email_verified: true, first_name: "", profile_picture_url: null },
           stranger: { id: "user_01STRANGER", email: "stranger@evil.test", email_verified: true },
+          openSignup: { id: "user_OPENSIGNUP", email: "signup@example.test", email_verified: true },
           chatGuest: { id: "user_CHATGUEST", email: "chatguest@example.test", email_verified: true },
+          emailGuest: { id: "user_EMAILGUEST", email: "emailguest@example.test", email_verified: true },
           unverified: { id: "user_01UNVERIFIED", email: "friend2@team.test", email_verified: false },
           rude: { id: "user_01RUDE", email: "rude.person@team.test", email_verified: true, first_name: "Zonk" },
           blocker: { id: "user_01BLOCKER", email: "blocker@team.test", email_verified: true, first_name: "Bea" },
-          // No invite yet: they get in with one from someone who's in.
+          // No personal invites seeded for these users.
           nova: { id: "user_01NOVA", email: "nova@else.test", email_verified: true, first_name: "Nova" },
           sol: { id: "user_01SOL", email: "Sol@Else.test", email_verified: true, first_name: "Sol" },
           kit: { id: "user_01KIT", email: "kit@else.test", email_verified: true, first_name: "Kit" },
@@ -165,7 +167,7 @@ beforeAll(async () => {
   };
   baseConfig = config;
   const { app, server } = startServer(config);
-  // Invites are the only way in: these people were sent one (by the admin, `links-server invite`).
+  // These people have admin invites sent to their email addresses.
   for (const email of ["friend@example.com", "jane.doe@team.test", "rude.person@team.test", "blocker@team.test", "friend2@team.test"]) {
     app.accounts.createInvite(null, email);
   }
@@ -415,11 +417,19 @@ describe("auth", () => {
     expect(res.headers.get("location")).toBe("sharedlinks://auth/callback?code=abc&state=xyz");
   });
 
-  test("code exchange: invite-only, verification, PKCE", async () => {
-    const stranger = await signIn("stranger");
-    expect(stranger.status).toBe(403);
-    expect(stranger.data.token).toBeUndefined();
-    expect((await signIn("unverified")).data.error).toContain("Verify");
+  test("code exchange: open sign-up with an empty inbox, and PKCE", async () => {
+    const signup = await signIn("openSignup");
+    expect(signup.status).toBe(200);
+    const token = signup.data.token;
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(signup.data.group_id).toBeNull();
+    expect(await call("/api/state", { token })).toMatchObject({
+      status: 200, data: { groups: [], links: [], users: [{ id: signup.data.user.id }] },
+    });
+    expect(await call("/api/links", { token, body: { url: "https://example.com" } })).toMatchObject({
+      status: 400, data: { error: "Start a chat to send links." },
+    });
+    expect((await call("/api/invites", { token, body: {} })).status).toBe(201);
     const bad = await signIn("good", "w".repeat(43));
     expect(bad.status).toBe(400); // not 401, which the app would read as "signed out"
     expect(bad.data.error).toBe("Invalid code verifier.");
@@ -443,7 +453,7 @@ describe("browser landing page", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(res.data).toContain("Good finds.");
-    expect(res.data).toContain("Links is invite-only.");
+    expect(res.data).toContain("New here? Create an account in the app.");
     expect(res.data).toContain('href="sharedlinks://inbox"');
     expect(res.data).toContain('href="/privacy"');
     expect(res.data).toContain('href="/support"');
@@ -508,7 +518,6 @@ describe("invites", () => {
     }
     expect((await call("/icon.png")).headers.get("content-type")).toBe("image/png");
 
-    expect((await signIn("nova")).data.error).toBe("Links is invite-only. Ask a friend who uses it to invite you, then tap their invite link.");
     const nova = await signIn("nova", VERIFIER, token);
     expect(nova.status).toBe(200);
     novaToken = nova.data.token;
@@ -519,25 +528,38 @@ describe("invites", () => {
     expect(state.data.users.map((u: any) => u.name)).toContain("Nova");
 
     // Single use.
-    expect((await signIn("kit", VERIFIER, token)).status).toBe(403);
+    const kit = await signIn("kit", VERIFIER, token);
+    expect(kit).toMatchObject({ status: 200, data: { group_id: null } });
+    expect((await call("/api/state", { token: kit.data.token })).data.groups).toEqual([]);
     expect((await call(`/invite/${token}`)).status).toBe(404);
     expect((await call(`/invite/${token}`)).data).toContain("doesn&#39;t work anymore");
     expect((await call("/api/invites", { token: me })).data.invites.map((i: any) => i.id)).not.toContain(made.data.invite.id);
     expect((await call("/invite/not-a-token")).status).toBe(404);
   });
 
-  test("an invite to an email lets that verified email in without the link", async () => {
+  test("an email invite starts a chat only after the verified recipient opens the link", async () => {
     expect((await call("/api/invites", { token: me, body: { email: "nope" } })).status).toBe(400);
     const made = await call("/api/invites", { token: me, body: { email: " sol@else.TEST " } });
     expect(made.data.invite.email).toBe("sol@else.test");
     // Someone else holding the link can't use an invite meant for Sol.
-    expect((await signIn("kit", VERIFIER, tokenOf(made.data.invite.url))).status).toBe(403);
+    const other = await signIn("kit", VERIFIER, tokenOf(made.data.invite.url));
+    expect(other).toMatchObject({ status: 200, data: { group_id: null } });
+    expect((await call("/api/invites/accept", { token: other.data.token, body: { token: tokenOf(made.data.invite.url) } })).status).toBe(403);
     const sol = await signIn("sol");
-    expect(sol.status).toBe(200);
-    expect((await call("/api/state", { token: sol.data.token })).status).toBe(200);
+    expect(sol).toMatchObject({ status: 200, data: { group_id: null } });
+    const before = await call("/api/state", { token: sol.data.token });
+    expect(before).toMatchObject({ status: 200, data: { groups: [], links: [] } });
+    expect(await signIn("sol")).toMatchObject({ status: 200, data: { group_id: null } });
+    const accepted = await call("/api/invites/accept", { token: sol.data.token, body: { token: tokenOf(made.data.invite.url) } });
+    expect(accepted).toMatchObject({ status: 200, data: { group: { direct: true } } });
+    const after = await call("/api/state", { token: sol.data.token });
+    expect(after.data.groups).toEqual([expect.objectContaining({ id: accepted.data.group.id, direct: true })]);
+    expect(after.data.groups[0].members.sort()).toEqual(["user_01FRIEND", sol.data.user.id].sort());
 
-    await call("/api/invites", { token: me, body: { email: "unv@else.test" } });
-    expect((await signIn("unverifiedGuest")).status).toBe(403);
+    const addressed = await call("/api/invites", { token: me, body: { email: "unv@else.test" } });
+    const guest = await signIn("unverifiedGuest");
+    expect(guest).toMatchObject({ status: 200, data: { group_id: null } });
+    expect((await call("/api/invites/accept", { token: guest.data.token, body: { token: tokenOf(addressed.data.invite.url) } })).status).toBe(403);
   });
 
   test("someone who isn't a member can't read or write anything, even with a session", async () => {
@@ -566,7 +588,7 @@ describe("invites", () => {
     const page = await call(`/invite/${token}`);
     expect(page.status).toBe(200);
     expect(page.data).toContain("<title>You&#39;re invited to Links</title>");
-    expect(page.data).toContain("If the invite was sent to your email address");
+    expect(page.data).toContain("Sign in or create an account if asked.");
     const signedIn = await signIn("pip", VERIFIER, token);
     expect(signedIn.status).toBe(200);
     expect(signedIn.data.group_id).toBeNull();
@@ -583,14 +605,14 @@ describe("invites", () => {
     expect(revoked.data.invites.map((i: any) => i.id)).not.toContain(id);
     expect((await call(`/api/invites/${id}`, { method: "DELETE", token: me })).status).toBe(404);
     expect((await call(`/invite/${tokenOf(made.data.invite.url)}`)).status).toBe(404);
-    expect((await signIn("kit", VERIFIER, tokenOf(made.data.invite.url))).status).toBe(403);
+    expect(await signIn("kit", VERIFIER, tokenOf(made.data.invite.url))).toMatchObject({ status: 200, data: { group_id: null } });
 
     const old = await call("/api/invites", { token: me, body: {} });
     const db = new Database(join(dataDir, "links.db"));
     db.run("UPDATE invites SET expires_at = ? WHERE id = ?", [Date.now() / 1000 - 1, old.data.invite.id]);
     db.close();
     expect((await call(`/invite/${tokenOf(old.data.invite.url)}`)).status).toBe(404);
-    expect((await signIn("kit", VERIFIER, tokenOf(old.data.invite.url))).status).toBe(403);
+    expect(await signIn("kit", VERIFIER, tokenOf(old.data.invite.url))).toMatchObject({ status: 200, data: { group_id: null } });
     expect((await call("/api/invites", { token: me })).data.invites.map((i: any) => i.id)).not.toContain(old.data.invite.id);
   });
 
@@ -1591,11 +1613,12 @@ describe("group chats", () => {
     raw.run("INSERT INTO users (id, email, name, created_at, member) VALUES ('user_01STRANGER', 'stranger@evil.test', 'S', 1, 0)");
     raw.run("INSERT INTO group_members (group_id, user_id, joined_at) VALUES (1, 'user_01STRANGER', 1)"); // as v8 did
     raw.close();
-    await call("/api/invites", { token: cy, body: { email: "stranger@evil.test" } });
-    const them = await signIn("stranger");
+    const invite = await call("/api/invites", { token: cy, body: { email: "stranger@evil.test" } });
+    const them = await signIn("stranger", VERIFIER, invite.data.invite.url.split("/invite/")[1]);
     expect(them.status).toBe(200);
     const view = await state(them.data.token);
     expect(view.groups.map((g: any) => g.default)).toEqual([false]);
+    expect(view.groups[0]).toMatchObject({ id: them.data.group_id, direct: true });
     expect(view.groups[0].members.sort()).toEqual([cyId, "user_01STRANGER"].sort());
   });
 
@@ -1740,12 +1763,12 @@ describe("group chats", () => {
     expect(page.status).toBe(200);
     const html = await page.text();
     expect(html).toContain("invited you to a chat on Links");
-    expect(html).toContain("personal invite");
+    expect(html).toContain("Create an account, then open this link again.");
     expect(html).not.toContain("Private secret chat");
-    const denied = await signIn("chatGuest", VERIFIER, token);
-    expect(denied.status).toBe(403);
-    expect(denied.data.error).toContain("already on Links");
-    expect((await signIn("chatGuest")).status).toBe(403);
+    const guest = await signIn("chatGuest", VERIFIER, token);
+    expect(guest).toMatchObject({ status: 200, data: { group_id: null } });
+    expect(await state(guest.data.token)).toMatchObject({ groups: [], links: [] });
+    expect((await call("/api/invites/accept", { token: guest.data.token, body: { token } })).data.group.id).toBe(chat.id);
     const accept = (value: string) => call("/api/invites/accept", { token: bo, body: { token: value } });
     expect((await accept(token)).data.group.id).toBe(chat.id);
     expect((await accept(token)).data.group.id).toBe(chat.id);
@@ -1786,20 +1809,19 @@ describe("group chats", () => {
     expect((await accept(signed.data.token)).status).toBe(400);
   });
 
-  test("a reusable chat link doesn't displace a verified personal email invite", async () => {
-    const chat = (await call("/api/groups", { token: ann, body: { name: "Email admission" } })).data.group;
+  test("signing up from a reusable chat link doesn't redeem an unrelated email invite", async () => {
+    const chat = (await call("/api/groups", { token: ann, body: { name: "Separate invites" } })).data.group;
     const made = await call(`/api/groups/${chat.id}/link`, { token: ann, method: "POST" });
     expect(made.status).toBe(201);
     const token = made.data.link.url.split("/invite/")[1];
-    const personal = await call("/api/invites", { token: bo, body: { email: "chatguest@example.test" } });
+    const personal = await call("/api/invites", { token: bo, body: { email: "emailguest@example.test" } });
     expect(personal.status).toBe(201);
 
-    const signed = await signIn("chatGuest", VERIFIER, token);
-    expect(signed.status).toBe(200);
+    const signed = await signIn("emailGuest", VERIFIER, token);
+    expect(signed).toMatchObject({ status: 200, data: { group_id: null } });
     const groups = (await state(signed.data.token)).groups;
-    expect(groups).toHaveLength(1);
-    expect(groups[0]).toMatchObject({ id: signed.data.group_id, direct: true });
-    expect(groups[0].members).toContain(boId);
+    expect(groups).toEqual([]);
+    expect((await call("/api/invites", { token: bo })).data.invites).toContainEqual(expect.objectContaining({ id: personal.data.invite.id }));
   });
 
   test("request logs don't include reusable chat invite tokens", async () => {
@@ -2043,21 +2065,20 @@ describe("deleting an account", () => {
     expect(Object.keys(theirs.seen)).toEqual([friendId]);
     expect(theirs.reactions).toEqual({ [friendId]: "❤️" });
 
-    // Deleting ends her membership: back in only with a new invite (same WorkOS id, same email), as
-    // a new, empty account. Her old links don't come back.
-    expect((await signIn("domain")).status).toBe(403);
-    await call("/api/invites", { token: friendToken, body: { email: "jane.doe@team.test" } });
+    // Signing up again (same WorkOS id and email) creates a new account without the old chats or links.
     const again = await signIn("domain");
     expect(again.status).toBe(200);
     expect(again.data.user).toMatchObject({ id: janeId, name: "Jane Doe", email: "jane.doe@team.test" });
     const after = (await call("/api/state", { token: again.data.token })).data;
+    expect(after.groups).toEqual([]);
     expect(after.links.find((l: any) => l.id === sent.id)).toBeUndefined();
     expect(after.links.some((l: any) => l.added_by === janeId || l.seen[janeId] || l.reactions[janeId])).toBe(false);
   });
 
   test("a request still in flight when the account goes writes nothing for it", async () => {
-    const jane = await signIn("domain");
     const friend = await signIn("good");
+    const invite = await call("/api/invites", { token: friend.data.token, body: {} });
+    const jane = await signIn("domain", VERIFIER, invite.data.invite.url.split("/invite/")[1]);
     const [janeId, token] = [jane.data.user.id, jane.data.token];
     const shared = (await call("/api/state", { token })).data.groups.find((g: any) => g.members.includes(friend.data.user.id));
     const link = (await call("/api/links", { token: friend.data.token, body: { url: `${origin}/plain?n=inflight`, group_id: shared.id } })).data.link;

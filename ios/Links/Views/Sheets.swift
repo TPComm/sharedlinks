@@ -8,6 +8,7 @@ struct AddLinkSheet: View {
     @State private var note = ""
     @State private var sending = false
     @State private var failure: String?
+    @State private var inviting = false
     /// The chat it goes to: the one the lists show, else the default chat.
     @State private var groupID: Int?
     @FocusState private var focused: Bool
@@ -20,9 +21,20 @@ struct AddLinkSheet: View {
 
     private var detected: URL? { LinkText.firstURL(in: text) }
 
+    private var needsChat: Bool { model.inbox.groups.isEmpty }
+
     var body: some View {
         NavigationStack {
             Form {
+                if needsChat {
+                    Section {
+                        Button("Invite a Friend") { inviting = true }
+                            .accessibilityIdentifier("addLink.invite")
+                    } header: {
+                        Text("Start a chat before sending links.")
+                            .accessibilityIdentifier("addLink.needsChat")
+                    }
+                }
                 Section {
                     TextField("Paste any link", text: $text, axis: .vertical)
                         .lineLimit(1...4)
@@ -94,18 +106,21 @@ struct AddLinkSheet: View {
                                 sending = false
                             }
                         }
-                        .disabled(detected == nil)
+                        .disabled(detected == nil || needsChat)
                         .accessibilityIdentifier("addLink.send")
                     }
                 }
             }
             .failureAlert($failure)
+            .sheet(isPresented: $inviting) {
+                InviteSheet()
+            }
         }
         .interactiveDismissDisabled(sending)
         .presentationDetents([.medium, .large])
         .onAppear {
             if groupID == nil { groupID = (model.inbox.group(model.chat) ?? model.inbox.preferredGroup)?.id }
-            if text.isEmpty { focused = true }
+            if text.isEmpty && !needsChat { focused = true }
         }
     }
 }

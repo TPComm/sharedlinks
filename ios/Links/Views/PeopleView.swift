@@ -99,7 +99,7 @@ struct InviteSheet: View {
                         .accessibilityIdentifier("sendInvite")
                     } footer: {
                         if let email = invite.email {
-                            Text("Starts a chat with just you two. The link works once, for a week. \(email) can also get in just by signing in with that address.")
+                            Text("Starts a chat with just you two. The link works once, for a week. Ask them to open it and sign in with \(email).")
                         } else {
                             Text("Starts a chat with just you two. The link works once, for a week.")
                         }
@@ -112,7 +112,7 @@ struct InviteSheet: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     } footer: {
-                        Text("With their email, they can get in even if the link gets lost while they install Links.")
+                        Text("If you add an email, ask your friend to open the link and sign in with that address.")
                     }
                     Section {
                         LabeledContent("Chat", value: "Just You Two")

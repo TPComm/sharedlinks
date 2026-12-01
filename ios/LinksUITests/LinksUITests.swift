@@ -124,6 +124,22 @@ final class LinksUITests: XCTestCase {
         XCTAssertFalse(app.buttons["signIn"].exists)
     }
 
+    func testNewLinkWithoutChatsOffersAnInviteAndDisablesSend() throws {
+        let token = try XCTUnwrap(ProcessInfo.processInfo.environment["LINKS_NO_CHATS_TOKEN"])
+        XCTAssertTrue(try server.state(as: token).groups.isEmpty)
+        launch(as: token)
+        XCTAssertTrue(app.staticTexts["No Chats Yet"].waitForExistence(timeout: 10))
+        app.buttons["newLink"].tap()
+        let text = app.textFields["addLink.text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        type("https://example.com", into: text)
+        XCTAssertEqual(text.value as? String, "https://example.com")
+        XCTAssertFalse(app.buttons["addLink.send"].isEnabled)
+        XCTAssertTrue(app.staticTexts["addLink.needsChat"].exists)
+        app.buttons["addLink.invite"].tap()
+        XCTAssertTrue(app.navigationBars["Invite a Friend"].waitForExistence(timeout: 10))
+    }
+
     func testFriendsLinkShowsUpInToWatchWithItsNote() throws {
         // No "Friend" in the note, so the check for the sender's name below can't pass through it.
         let note = "Watch this \(shortID())"
@@ -1082,12 +1098,13 @@ final class LinksUITests: XCTestCase {
         app.launch()
         XCTAssert(app.buttons["signIn"].waitForExistence(timeout: 20), "no signed-out screen")
         XCTAssertFalse(app.descendants(matching: .any)["invited"].exists)
+        XCTAssertTrue(app.buttons["Create Account"].isEnabled)
         app.launchEnvironment.removeValue(forKey: "LINKS_DEV_TOKEN")
 
         app.openInApp(invites[0])
         let invited = app.descendants(matching: .any)["invited"]
         XCTAssert(invited.waitForExistence(timeout: 10))
-        let chatCopy = "You’re invited to a chat. Sign in with your Links account to join. New to Links? Ask a friend for a personal invite."
+        let chatCopy = "You’re invited to a chat. Sign in to join, or create an account and open this link again."
         let resolved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", chatCopy), object: invited)
         wait(for: [resolved], timeout: 10)
         XCTAssert(app.buttons["Create Account"].exists)

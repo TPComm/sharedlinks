@@ -45,7 +45,7 @@ struct SignInView: View {
                 .padding(.top, 6)
             if model.pendingInvite != nil {
                 Label(model.pendingInviteIsOpen
-                      ? "You’re invited to a chat. Sign in with your Links account to join. New to Links? Ask a friend for a personal invite."
+                      ? "You’re invited to a chat. Sign in to join, or create an account and open this link again."
                       : "You’re invited. Sign in or create an account to join.", systemImage: "envelope.open")
                     .font(.callout.weight(.medium))
                     .padding(.top, 14)
