@@ -423,17 +423,37 @@ describe("pushes", () => {
       await settle();
       expect(alerts().map((s) => s.body.aps.alert.body)).toEqual(["saw your link: Cats & Dogs"]);
 
-      const next = await share("next", groupA);
-      await react(next, alex, "🔥");
-      await watch(next, alex);
-      await settle();
-      expect(alerts().map((s) => s.body.aps.alert.body)).toEqual(["is all caught up on your links and reacted 🔥 to this one: Cats & Dogs"]);
+      for (const reactFirst of [true, false]) {
+        const next = await share(`next-${reactFirst}`, groupA);
+        const mark = () => watch(next, alex);
+        const addReaction = () => react(next, alex, "🔥");
+        await (reactFirst ? addReaction : mark)();
+        await (reactFirst ? mark : addReaction)();
+        await settle();
+        expect(alerts()).toHaveLength(2);
+        expect(alerts().map((s) => s.body.aps.alert.body).sort()).toEqual([
+          "is all caught up on your links", "reacted 🔥 to your link: Cats & Dogs",
+        ]);
+        expect(alerts().map((s) => s.body.aps["thread-id"]).sort()).toEqual([`links-group-${groupA}`, "sender-catchup"]);
+        for (const alert of alerts()) {
+          expect(alert.headers["apns-collapse-id"]).toBeUndefined();
+          expect(alert.body).toMatchObject({ link_id: next, group_id: groupA, sender_id: "user_01ALEX" });
+        }
+      }
 
-      await setNotifications(friend, { watched: false });
+      await setNotifications(friend, { reactions: false });
+      const seenOnly = await share("seen-only", groupB);
+      await react(seenOnly, alex, "🔥");
+      await watch(seenOnly, alex);
+      await settle();
+      expect(alerts().map((s) => s.body.aps.alert.body)).toEqual(["is all caught up on your links"]);
+
+      await setNotifications(friend, { watched: false, reactions: true });
       const silenced = await share("silenced", groupB);
       await watch(silenced, alex);
+      await react(silenced, alex, "🔥");
       await settle();
-      expect(alerts()).toEqual([]);
+      expect(alerts().map((s) => s.body.aps.alert.body)).toEqual(["reacted 🔥 to your link: Cats & Dogs"]);
 
       await setNotifications(friend, { watched: true });
       const blocked = await share("blocked", groupB);

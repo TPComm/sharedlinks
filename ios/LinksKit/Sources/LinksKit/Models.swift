@@ -646,8 +646,8 @@ public struct MeResponse: Codable, Sendable {
     public var notifications: NotificationSettings?
 }
 
-/// Which pushes I get about the links I sent. The server sends a watch and a reaction from the
-/// same person within a minute as one push.
+/// Which pushes I get about the links I sent. Ordinary seen marks and reactions within a
+/// minute can share a push; catch-up alerts are separate.
 public struct NotificationSettings: Codable, Sendable, Equatable {
     public var catchup: CatchUp?
     /// When someone marks a link I sent as watched.

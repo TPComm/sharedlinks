@@ -195,8 +195,8 @@ export class Pusher {
   /**
    * Someone watched or reacted to a link: a passive alert (no sound, screen stays off) for its
    * sender, if they want that kind. Both from one person within `activityDelayMs` go out as one
-   * push ("watched and reacted 😂 to your TikTok"): the first waits for the other unless it can't
-   * come (they'd watched it before, already reacted, or the sender turned that kind off).
+   * push ("saw and reacted 😂 to your TikTok"), except catch-up alerts stay separate. The first
+   * waits for the other unless it can't come (already seen or reacted, or that kind is off).
    */
   activity(linkId: number, actor: string, kind: Activity, caughtUp = false) {
     if (!this.enabled) return;
@@ -267,16 +267,20 @@ export class Pusher {
     const summary = watched && caughtUp && !this.db.query(
       `SELECT 1 FROM links WHERE ${SHARED_SENDER_LINK} AND ${UNSEEN_LINK} LIMIT 1`,
     ).get(actor, link.added_by);
-    const lead = summary ? `is all caught up on your links${emoji ? ` and reacted ${emoji} to this one` : ""}`
-      : watched && emoji ? `saw and reacted ${emoji} to your ${noun}`
-      : emoji ? `reacted ${emoji} to your ${noun}` : `saw your ${noun}`;
-    await this.toPerson(link.added_by, "alert", (badge) => this.fit({
+    const sendAlert = (lead: string, title: string | null, thread: string) => this.toPerson(link.added_by, "alert", (badge) => this.fit({
       aps: {
-        alert: { title: name, body: [lead, summary && !emoji ? null : link.title, ""] as const },
-        badge, "thread-id": threadId(link.group_id, link.is_default), "interruption-level": "passive",
+        alert: { title: name, body: [lead, title, ""] as const },
+        badge, "thread-id": thread, "interruption-level": "passive",
       },
       link_id: linkId, sender_id: actor, group_id: link.group_id,
     }));
+    const alerts = [];
+    if (summary) alerts.push(sendAlert("is all caught up on your links", null, "sender-catchup"));
+    if ((watched && !summary) || emoji) {
+      const lead = emoji ? `${watched && !summary ? "saw and " : ""}reacted ${emoji} to your ${noun}` : `saw your ${noun}`;
+      alerts.push(sendAlert(lead, link.title, threadId(link.group_id, link.is_default)));
+    }
+    await Promise.all(alerts);
   }
 
   /** People who'd have this link in To Watch: call before deleting it, then `badges()` them. */

@@ -37,7 +37,8 @@ even if iOS closed the app meanwhile. Long-press **Open in TikTok** still goes s
 marks it seen in one go.
 
 When you mark the last unseen link from a friend as seen, they get a single catch-up
-notification instead of the usual alert for that last link. It counts across your shared chats,
+notification instead of the usual seen alert for that last link. A reaction still gets its own
+notification. Catch-up counts across your shared chats,
 and only happens again after they send more and you catch up. To turn these alerts off for links
 you send, turn off **When someone sees my link** under **Profile → Notify Me**.
 
@@ -402,7 +403,7 @@ API endpoints except sign-in need `Authorization: Bearer <session token>`; pages
 | POST | `/api/auth/logout` | ends this session (and removes its device tokens) |
 | POST | `/api/devices` | `{token, env}`: this session's APNs device token (hex), `env` is `sandbox` or `production` → `{ok, push}` (`push`: whether the server sends any). Registering a token again moves it to this session |
 | DELETE | `/api/devices/:token` | forget one of your device tokens |
-| GET/PATCH/DELETE | `/api/me` | `{user, claimable, notifications}`; PATCH `{name}` and/or `{notifications: {watched?, reactions?, catchup?}}` (catchup is null by default or {time: "HH:MM", timeZone: "IANA"}; watched/reactions are booleans, both on to start: whether I get a push when someone sees or reacts to a link I sent; `watched` also controls catch-up alerts; a seen mark and a reaction from one person within a minute go out as one); DELETE deletes the account, its sessions, seen marks and reactions, and the links it sent (with their notes and thumbnails, for everyone). Also the WorkOS user, given `WORKOS_API_KEY` |
+| GET/PATCH/DELETE | `/api/me` | `{user, claimable, notifications}`; PATCH `{name}` and/or `{notifications: {watched?, reactions?, catchup?}}` (catchup is null by default or {time: "HH:MM", timeZone: "IANA"}; watched/reactions are booleans, both on to start: whether I get a push when someone sees or reacts to a link I sent; `watched` also controls catch-up alerts; a seen mark and a reaction from one person within a minute go out as one, except catch-up alerts go out separately); DELETE deletes the account, its sessions, seen marks and reactions, and the links it sent (with their notes and thumbnails, for everyone). Also the WorkOS user, given `WORKOS_API_KEY` |
 | PUT/DELETE | `/api/me/photo` | PUT's body is my profile photo itself, a JPEG or PNG up to 2 MB and 4096px a side (the app sends a 512px JPEG); it replaces the WorkOS picture as my `avatar` everywhere, at a new `/photos/:token` address each time. DELETE goes back to initials. Both return what `GET /api/me` does |
 | GET | `/photos/:token` | A profile photo, no sign-in needed (`AsyncImage` sends none): the address is random and stops working once its photo is replaced or removed, or its account deleted |
 | POST | `/api/me/claim` | `{id}` of a legacy person in my `claimable` (one `links-server claim` approved for my account) |
