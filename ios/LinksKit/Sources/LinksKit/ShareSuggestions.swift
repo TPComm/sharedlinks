@@ -34,6 +34,8 @@ struct ShareSuggestion: Sendable {
         !seeded.contains(conversationID) || avatars[conversationID] != avatarURL?.absoluteString
     }
 
+    func seededAvatar(after photo: Data?) -> String? { avatarURL?.absoluteString }
+
     func photo(load: @Sendable (URL) async -> Data?) async -> Data? {
         guard let url = avatarURL, let data = await load(url) else { return nil }
         return ProfilePhoto.jpeg(from: data, side: 240)
@@ -121,7 +123,7 @@ import UIKit
             guard let suggestion = ShareSuggestion(in: state, group: group),
                   suggestion.needsDonation(seeded: seeded, avatars: avatars) else { continue }
             seeded.insert(suggestion.conversationID)
-            avatars[suggestion.conversationID] = suggestion.avatarURL?.absoluteString
+            avatars[suggestion.conversationID] = suggestion.seededAvatar(after: nil)
             changed = true
             if suggestion.avatarURL == nil {
                 submit(suggestion, me: state.meUser, photo: nil)

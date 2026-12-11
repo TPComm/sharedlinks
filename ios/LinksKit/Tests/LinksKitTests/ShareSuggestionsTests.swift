@@ -74,4 +74,27 @@ struct ShareSuggestionsTests {
         #expect(changedAvatar.needsDonation(seeded: [id], avatars: previous))
         #expect(noAvatar.needsDonation(seeded: [id], avatars: previous))
     }
+
+    @Test func aFailedPhotoFetchCanRetryTheSameURL() async throws {
+        let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let id = suggestion.conversationID
+        let failed = await suggestion.photo { _ in nil }
+        #expect(failed == nil)
+
+        var avatars: [String: String] = [:]
+        avatars[id] = suggestion.seededAvatar(after: failed)
+        guard suggestion.needsDonation(seeded: [id], avatars: avatars) else {
+            Issue.record("The failed fetch suppressed a retry for the same URL")
+            return
+        }
+        let png = try ProfilePhotoTests.png(width: 512, height: 320)
+        let photo = await suggestion.photo { url in
+            #expect(url == Self.avatar)
+            return png
+        }
+        _ = try #require(photo)
+        avatars[id] = suggestion.seededAvatar(after: photo)
+        #expect(avatars[id] == Self.avatar.absoluteString)
+        #expect(!suggestion.needsDonation(seeded: [id], avatars: avatars))
+    }
 }
