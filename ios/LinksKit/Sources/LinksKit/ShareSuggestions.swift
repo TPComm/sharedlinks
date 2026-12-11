@@ -56,6 +56,14 @@ enum ShareSuggestionAvatars {
         }
         return avatars
     }
+
+    static func record(_ suggestion: ShareSuggestion, photo: Data?, in defaults: UserDefaults) {
+        var avatars = load(from: defaults)
+        let avatar = suggestion.seededAvatar(after: photo)
+        guard avatars[suggestion.conversationID] != avatar else { return }
+        avatars[suggestion.conversationID] = avatar
+        defaults.set(avatars, forKey: key)
+    }
 }
 
 #if os(iOS)
@@ -78,6 +86,7 @@ import UIKit
               let session = SessionStore.token else { return }
         guard let photo = await currentPhoto(for: suggestion, session: session, limitPhotoWait: limitPhotoWait) else { return }
         submit(suggestion, me: state.meUser, photo: photo.data)
+        ShareSuggestionAvatars.record(suggestion, photo: photo.data, in: LinksConfig.sharedDefaults)
     }
 
     private struct CurrentPhoto {
@@ -164,19 +173,14 @@ import UIKit
                     guard pendingPhotos[id] == pending else { return }
                     pendingPhotos.removeValue(forKey: id)
                     guard let photo else { return }
-                    let avatar = suggestion.seededAvatar(after: photo.data)
-                    guard firstSeed || avatar != nil else { return }
+                    guard firstSeed || photo.data != nil else { return }
                     submit(suggestion, me: me, photo: photo.data)
                     if firstSeed {
                         var seeded = Set(defaults.stringArray(forKey: seededKey) ?? [])
                         seeded.insert(id)
                         defaults.set(seeded.sorted(), forKey: seededKey)
                     }
-                    if let avatar {
-                        var donated = ShareSuggestionAvatars.load(from: defaults)
-                        donated[id] = avatar
-                        defaults.set(donated, forKey: ShareSuggestionAvatars.key)
-                    }
+                    ShareSuggestionAvatars.record(suggestion, photo: photo.data, in: defaults)
                 }
             }
         }

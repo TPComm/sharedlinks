@@ -113,4 +113,19 @@ struct ShareSuggestionsTests {
         #expect(defaults.object(forKey: ShareSuggestionAvatars.legacyKey) == nil)
         #expect(ShareSuggestionAvatars.load(from: defaults) == migrated)
     }
+
+    @Test func aSendWithInitialsMakesAPreviouslyDonatedPhotoEligibleForRetry() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let seeded: Set<String> = [suggestion.conversationID]
+        let png = try ProfilePhotoTests.png(width: 512, height: 320)
+        let photo = try #require(await suggestion.photo { _ in png })
+        ShareSuggestionAvatars.record(suggestion, photo: photo, in: defaults)
+        #expect(!suggestion.needsDonation(seeded: seeded, avatars: ShareSuggestionAvatars.load(from: defaults)))
+
+        ShareSuggestionAvatars.record(suggestion, photo: nil, in: defaults)
+        #expect(suggestion.needsDonation(seeded: seeded, avatars: ShareSuggestionAvatars.load(from: defaults)))
+    }
 }
