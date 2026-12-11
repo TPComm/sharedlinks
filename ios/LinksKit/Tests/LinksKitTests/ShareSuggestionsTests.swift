@@ -12,7 +12,7 @@ struct ShareSuggestionsTests {
             LinkUser(id: "me", name: "Me"),
             LinkUser(id: "friend", name: "Friend", avatar: avatar),
             LinkUser(id: "other", name: "Other"),
-        ], groups: groups)
+        ], groups: groups, links: [])
     }
 
     @Test func individualSuggestionUsesTheRecipientsPhotoAsASmallSquare() async throws {
