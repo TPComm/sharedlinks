@@ -97,4 +97,20 @@ struct ShareSuggestionsTests {
         #expect(avatars[id] == Self.avatar.absoluteString)
         #expect(!suggestion.needsDonation(seeded: [id], avatars: avatars))
     }
+
+    @Test func oldAvatarMarkersTriggerRefreshEvenIfThePhotoWasRemoved() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let removed = try #require(ShareSuggestion(in: state(avatar: nil, groups: [direct]), group: direct))
+        let unchanged = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let id = removed.conversationID
+        defaults.set([id: Self.avatar.absoluteString], forKey: ShareSuggestionAvatars.legacyKey)
+
+        let migrated = ShareSuggestionAvatars.load(from: defaults)
+        #expect(removed.needsDonation(seeded: [id], avatars: migrated))
+        #expect(unchanged.needsDonation(seeded: [id], avatars: migrated))
+        #expect(defaults.object(forKey: ShareSuggestionAvatars.legacyKey) == nil)
+        #expect(ShareSuggestionAvatars.load(from: defaults) == migrated)
+    }
 }

@@ -42,6 +42,22 @@ struct ShareSuggestion: Sendable {
     }
 }
 
+enum ShareSuggestionAvatars {
+    static let key = "links.shareSuggestions.donatedAvatars"
+    static let legacyKey = "links.shareSuggestions.seededAvatars"
+
+    static func load(from defaults: UserDefaults) -> [String: String] {
+        var avatars = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+        if let legacy = defaults.dictionary(forKey: legacyKey) {
+            // The old URL meant a fetch was attempted, not that its photo was donated.
+            for id in legacy.keys where avatars[id] == nil { avatars[id] = "" }
+            defaults.set(avatars, forKey: key)
+            defaults.removeObject(forKey: legacyKey)
+        }
+        return avatars
+    }
+}
+
 #if os(iOS)
 import Intents
 import UIKit
@@ -117,7 +133,6 @@ import UIKit
 
     static let seededKey = "links.shareSuggestions.seededChats"
     static let legacySeededKey = "links.shareSuggestions.seeded"
-    static let avatarsKey = "links.shareSuggestions.donatedAvatars"
     private static var pendingPhotos: [String: UUID] = [:]
 
     /// Starts suggesting chats before the first send, and updates individual suggestions
@@ -127,7 +142,7 @@ import UIKit
         let defaults = LinksConfig.sharedDefaults
         var seeded = Set(defaults.stringArray(forKey: seededKey) ?? [])
         if defaults.bool(forKey: legacySeededKey) { seeded.insert(conversationID) }
-        var avatars = defaults.dictionary(forKey: avatarsKey) as? [String: String] ?? [:]
+        var avatars = ShareSuggestionAvatars.load(from: defaults)
         let chats: [LinkGroup?] = state.groups.isEmpty ? [nil] : state.groups
         var changed = false
         for group in chats {
@@ -158,16 +173,16 @@ import UIKit
                         defaults.set(seeded.sorted(), forKey: seededKey)
                     }
                     if let avatar {
-                        var donated = defaults.dictionary(forKey: avatarsKey) as? [String: String] ?? [:]
+                        var donated = ShareSuggestionAvatars.load(from: defaults)
                         donated[id] = avatar
-                        defaults.set(donated, forKey: avatarsKey)
+                        defaults.set(donated, forKey: ShareSuggestionAvatars.key)
                     }
                 }
             }
         }
         if changed {
             defaults.set(seeded.sorted(), forKey: seededKey)
-            defaults.set(avatars, forKey: avatarsKey)
+            defaults.set(avatars, forKey: ShareSuggestionAvatars.key)
         }
     }
 
@@ -178,9 +193,9 @@ import UIKit
         let defaults = LinksConfig.sharedDefaults
         let seeded = (defaults.stringArray(forKey: seededKey) ?? []).filter { $0 != group.conversationID }
         defaults.set(seeded, forKey: seededKey)
-        var avatars = defaults.dictionary(forKey: avatarsKey) as? [String: String] ?? [:]
+        var avatars = ShareSuggestionAvatars.load(from: defaults)
         avatars.removeValue(forKey: group.conversationID)
-        defaults.set(avatars, forKey: avatarsKey)
+        defaults.set(avatars, forKey: ShareSuggestionAvatars.key)
     }
 
     /// Forget donations, e.g. on sign-out.
@@ -189,7 +204,8 @@ import UIKit
         pendingPhotos.removeAll()
         LinksConfig.sharedDefaults.removeObject(forKey: seededKey)
         LinksConfig.sharedDefaults.removeObject(forKey: legacySeededKey)
-        LinksConfig.sharedDefaults.removeObject(forKey: avatarsKey)
+        LinksConfig.sharedDefaults.removeObject(forKey: ShareSuggestionAvatars.key)
+        LinksConfig.sharedDefaults.removeObject(forKey: ShareSuggestionAvatars.legacyKey)
     }
 
     static func person(for user: LinkUser, isMe: Bool, photo: INImage? = nil) -> INPerson {
