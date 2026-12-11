@@ -139,6 +139,27 @@ export class Accounts {
       { group_id: number; created_by: string | null; inviter: string | null } | null;
   }
 
+  walletInviteToken(userId: string): string {
+    const row = this.db.query("SELECT token FROM wallet_invite_links WHERE user_id = ?").get(userId) as
+      { token: string } | null;
+    return row?.token ?? this.resetWalletInviteToken(userId);
+  }
+
+  resetWalletInviteToken(userId: string): string {
+    const token = randomToken();
+    this.db.run(`INSERT INTO wallet_invite_links (user_id, token, created_at) VALUES (?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET token = excluded.token, created_at = excluded.created_at`,
+      [userId, token, now()]);
+    return token;
+  }
+
+  walletInvite(token: string) {
+    if (!INVITE_TOKEN_RE.test(token)) return null;
+    return this.db.query(`SELECT u.id AS invited_by, u.name AS inviter FROM wallet_invite_links i
+      JOIN users u ON u.id = i.user_id WHERE i.token = ? AND u.member = 1`).get(token) as
+      { invited_by: string; inviter: string } | null;
+  }
+
   chatLink(groupId: number) {
     const row = this.db.query("SELECT * FROM chat_invite_links WHERE group_id = ?").get(groupId) as
       { token: string; created_at: number; created_by: string | null } | null;
@@ -518,7 +539,9 @@ export class Accounts {
         }
       }
       const invite = this.findInvite(inviteToken, email, !!user.email_verified);
+      const wallet = invite ? null : this.walletInvite(inviteToken);
       this.admit(user.id);
+      if (wallet) return ensureDirectChat(this.db, wallet.invited_by, user.id);
       if (!invite) return null;
       const group = invite.invited_by ? ensureDirectChat(this.db, invite.invited_by, user.id) : null;
       this.useUp(invite, user.id, group);
@@ -552,6 +575,10 @@ export class Accounts {
     const row = INVITE_TOKEN_RE.test(token)
       ? this.db.query("SELECT * FROM invites WHERE token_hash = ?").get(sha256(token)) as InviteRow | null
       : null;
+    if (!row) {
+      const wallet = this.walletInvite(token);
+      if (wallet) return wallet.invited_by === userId ? null : ensureDirectChat(this.db, wallet.invited_by, userId);
+    }
     if (row && row.used_by === userId) {
       // Opened again after it let them in: back to the chat it took them to, if they're still there.
       const went = row.group_id;

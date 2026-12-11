@@ -10,7 +10,8 @@ import { canonical, expandShortLink, extractUrl, platformOf } from "../src/links
 import { BlockedAddressError, isPrivateAddress, safeFetch } from "../src/net.ts";
 import { decodeEntities, ogTags, PREVIEW_VERSION, previewFromTags } from "../src/previews.ts";
 import { openDatabase } from "../src/db.ts";
-import { fakeFetch, seedEveryoneMember } from "./unit/helpers.ts";
+import { fakeFetch, seedEveryoneMember, tempDir } from "./unit/helpers.ts";
+import { unzipPass, walletEnv } from "./wallet-fixtures.ts";
 
 // 1x1 PNG
 const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
@@ -106,6 +107,11 @@ const fakeWorkOS = Bun.serve({
           oldInviteGuest: { id: "user_01OLDINVITEGUEST", email: "oldinviteguest@else.test", email_verified: true },
           existingGuest: { id: "user_01EXISTINGGUEST", email: "existingguest@else.test", email_verified: true },
           unverifiedGuest: { id: "user_01UNVGUEST", email: "unv@else.test", email_verified: false },
+          walletInviter: { id: "user_WALLET_INVITER", email: "wallet-inviter@example.test", first_name: "Marley" },
+          walletGuest1: { id: "user_WALLET_GUEST1", email: "wallet-guest1@example.test" },
+          walletGuest2: { id: "user_WALLET_GUEST2", email: "wallet-guest2@example.test" },
+          walletGuest3: { id: "user_WALLET_GUEST3", email: "wallet-guest3@example.test" },
+          walletGuest4: { id: "user_WALLET_GUEST4", email: "wallet-guest4@example.test" },
         };
         const user = users[body.code];
         if (!user) return Response.json({ error: "invalid_grant", error_description: "Invalid authorization code." }, { status: 400 });
@@ -487,6 +493,99 @@ describe("browser landing page", () => {
   });
 });
 
+describe("Wallet invite passes", () => {
+  const passPath = "/api/wallet/invite-pass";
+  const resetPath = "/api/wallet/invite-pass/reset";
+
+  test("requires a session and reports missing signing configuration", async () => {
+    expect((await call(passPath)).status).toBe(401);
+    expect((await call(resetPath, { method: "POST" })).status).toBe(401);
+    const res = await call(passPath, { token: (await signIn("good")).data.token });
+    expect(res.status).toBe(503);
+    expect(res.data).toEqual({ error: "Apple Wallet passes aren't set up on this server." });
+  });
+
+  test("reuses the QR for private invites until reset, then only the updated pass works", async () => {
+    const { dir, cleanup } = tempDir();
+    const { app, server } = startServer({
+      ...baseConfig, dataDir: dir, walletPass: configFromEnv(walletEnv(dir)).walletPass,
+    });
+    const endpoint = server.url.origin;
+    const signInHere = async (code: string, invite?: string) => {
+      const res = await call("/api/auth/token", { body: { code, code_verifier: VERIFIER, invite } }, endpoint);
+      expect(res.status).toBe(200);
+      return res.data;
+    };
+    try {
+      const inviter = await signInHere("walletInviter");
+      const downloadPass = async () => {
+        const res = await fetch(endpoint + passPath, { headers: { Authorization: `Bearer ${inviter.token}` } });
+        expect(res.status).toBe(200);
+        expect(res.headers.get("content-type")).toBe("application/vnd.apple.pkpass");
+        expect(res.headers.get("content-disposition")).toBe('attachment; filename="links-invite.pkpass"');
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        const path = join(dir, "download.pkpass");
+        await Bun.write(path, res);
+        unzipPass(dir, path, "-o");
+        const { barcodes, serialNumber } = await Bun.file(join(dir, "pass.json")).json();
+        expect(barcodes[0].message).toMatch(/^https:\/\/links\.example\.com\/invite\/[A-Za-z0-9_-]{43}$/);
+        return { url: new URL(barcodes[0].message), serialNumber };
+      };
+      const old = await downloadPass();
+      const token = old.url.pathname.split("/").at(-1)!;
+      const invitePage = await call(old.url.pathname, {}, endpoint);
+      expect(invitePage.status).toBe(200);
+      expect(invitePage.data).toContain("Marley invited you to Links");
+      expect((await call(`/api/invites/kind/${token}`, {}, endpoint)).data).toEqual({ open: false });
+
+      const accept = (session: string, code: string) => call("/api/invites/accept", { token: session, body: { token: code } }, endpoint);
+      const assertDirect = async (guest: { token: string; user: { id: string } }, id: number) => {
+        const state = await call("/api/state", { token: guest.token }, endpoint);
+        expect(state.data.groups).toHaveLength(1);
+        expect(state.data.groups[0]).toMatchObject({ id, direct: true, default: false, created_by: inviter.user.id });
+        expect(state.data.groups[0].members.sort()).toEqual([inviter.user.id, guest.user.id].sort());
+      };
+      const guest1 = await signInHere("walletGuest1", token);
+      const guest2 = await signInHere("walletGuest2", token);
+      await assertDirect(guest1, guest1.group_id);
+      await assertDirect(guest2, guest2.group_id);
+      expect(guest1.group_id).not.toBe(guest2.group_id);
+      const existing = await signInHere("walletGuest3");
+      const accepted = await accept(existing.token, token);
+      expect(accepted.status).toBe(200);
+      await assertDirect(existing, accepted.data.group.id);
+      expect((await signInHere("walletGuest3", token)).group_id).toBe(accepted.data.group.id);
+      expect((await accept(inviter.token, token)).data).toEqual({ group: null });
+      expect((await downloadPass()).url.href).toBe(old.url.href);
+
+      const reset = await call(resetPath, { method: "POST", token: inviter.token }, endpoint);
+      expect(reset.status).toBe(200);
+      expect(reset.data).toEqual({ ok: true });
+      expect((await call(old.url.pathname, {}, endpoint)).status).toBe(404);
+      expect((await accept(existing.token, token)).status).toBe(404);
+      await assertDirect(guest1, guest1.group_id);
+      const lateGuest = await signInHere("walletGuest4", token);
+      expect(lateGuest.group_id).toBeNull();
+      const updated = await downloadPass();
+      expect(updated.url.href).not.toBe(old.url.href);
+      expect(updated.serialNumber).toBe(old.serialNumber);
+      expect((await call(updated.url.pathname, {}, endpoint)).status).toBe(200);
+      const joined = await accept(lateGuest.token, updated.url.pathname.split("/").at(-1)!);
+      expect(joined.status).toBe(200);
+      await assertDirect(lateGuest, joined.data.group.id);
+
+      expect((await call("/api/me", { method: "DELETE", token: inviter.token }, endpoint)).status).toBe(200);
+      expect((await call(updated.url.pathname, {}, endpoint)).status).toBe(404);
+    } finally {
+      app.push.close();
+      server.stop(true);
+      await app.idle();
+      app.db.close();
+      cleanup();
+    }
+  });
+});
+
 describe("invites", () => {
   const tokenOf = (url: string) => url.split("/invite/")[1]!;
   let me: string;
@@ -667,7 +766,7 @@ describe("links", () => {
     const db = new Database(join(dataDir, "links.db"), { readonly: true });
     const { sql } = db.query("SELECT sql FROM sqlite_master WHERE name = 'links'").get() as { sql: string };
     expect(sql).toContain("AUTOINCREMENT");
-    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(24);
+    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(25);
     db.close();
     const { data } = await call("/api/state", { token });
     expect(data.links.map((l: any) => l.url)).toContain("https://de.wikipedia.org/wiki/M%C3%BCnchen");

@@ -407,6 +407,24 @@ final class AppModel {
         }
     }
 
+    func walletInvitePass() async throws -> Data {
+        do {
+            return try await client.walletInvitePass()
+        } catch APIError.signedOut {
+            endSession()
+            throw APIError.signedOut
+        }
+    }
+
+    func resetWalletInvitePass() async throws {
+        do {
+            try await client.resetWalletInvitePass()
+        } catch APIError.signedOut {
+            endSession()
+            throw APIError.signedOut
+        }
+    }
+
     /// Throws so People can say what went wrong over itself: the app-wide alert would close the profile.
     func revokeInvite(_ invite: Invite) async throws {
         let before = invites

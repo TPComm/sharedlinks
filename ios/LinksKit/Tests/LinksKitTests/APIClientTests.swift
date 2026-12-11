@@ -12,10 +12,12 @@ enum Endpoint: String, CaseIterable, Sendable {
     case setPhoto, removePhoto
     case nudge, nudgeEveryone, nudgeEmpty
     case chatLink, createChatLink, resetChatLink, turnOffChatLink
+    case walletInvitePass, resetWalletInvitePass
 
     var method: String {
         switch self {
         case .me, .state, .thumbnail, .invites, .chatLink: "GET"
+        case .walletInvitePass: "GET"
         case .turnOffChatLink: "DELETE"
         case .setPhoto, .customReact: "PUT"
         case .rename, .note, .renameGroup, .muteWatched, .muteReactions, .notifyBoth: "PATCH"
@@ -48,6 +50,8 @@ enum Endpoint: String, CaseIterable, Sendable {
         case .revokeInvite: "/api/invites/3"
         case .acceptInvite: "/api/invites/accept"
         case .chatLink, .createChatLink, .resetChatLink, .turnOffChatLink: "/api/groups/5/link"
+        case .walletInvitePass: "/api/wallet/invite-pass"
+        case .resetWalletInvitePass: "/api/wallet/invite-pass/reset"
         }
     }
 
@@ -55,6 +59,7 @@ enum Endpoint: String, CaseIterable, Sendable {
     var body: String? {
         switch self {
         case .chatLink, .turnOffChatLink: nil
+        case .walletInvitePass, .resetWalletInvitePass: nil
         case .createChatLink: #"{}"#
         case .resetChatLink: #"{"reset":true}"#
         case .exchange: #"{"code":"code_abc","code_verifier":"ver_xyz"}"#
@@ -98,6 +103,8 @@ enum Endpoint: String, CaseIterable, Sendable {
         case .chatLink, .createChatLink, .resetChatLink:
             .json(#"{"link":{"url":"https://links.test/invite/abc","created_at":1700000000.5,"created_by":"user_01SAM"}}"#, status: self == .resetChatLink ? 201 : 200)
         case .turnOffChatLink: .json(#"{"link":null}"#)
+        case .walletInvitePass: .http(status: 200, body: Data([0x50, 0x4B, 0x03, 0x04]), contentType: "application/vnd.apple.pkpass")
+        case .resetWalletInvitePass: .json(#"{"ok":true}"#)
         case .exchange, .exchangeWithInvite: .json(#"{"token": "tok_new", "user": \#(Fixture.sam), "claimable": []}"#)
         case .invites, .revokeInvite: .json(#"{"invites": [{"id": 3, "email": null, "created_at": 1700000000, "expires_at": 1700604800}]}"#)
         case .createInvite, .createEmailInvite, .createChatInvite:
@@ -165,6 +172,8 @@ enum Endpoint: String, CaseIterable, Sendable {
         case .createChatLink: #expect(try await client.createChatInviteLink(groupID: 5).url == URL(string: "https://links.test/invite/abc"))
         case .resetChatLink: #expect(try await client.createChatInviteLink(groupID: 5, reset: true).url == URL(string: "https://links.test/invite/abc"))
         case .turnOffChatLink: try await client.turnOffChatInviteLink(groupID: 5)
+        case .walletInvitePass: #expect(try await client.walletInvitePass() == Data([0x50, 0x4B, 0x03, 0x04]))
+        case .resetWalletInvitePass: try await client.resetWalletInvitePass()
         case .addToGroup:
             #expect(try await client.add("https://vm.tiktok.com/ZMabc/", groupID: 5).link.groupID == 1)
         case .createGroup:
@@ -210,7 +219,7 @@ struct APIClientRequestTests {
         #expect(request.url.path() == endpoint.path)
         #expect(request.url.query() == nil)
         #expect(request.header("Authorization") == "Bearer tok_123")
-        #expect(request.header("Accept") == "application/json")
+        #expect(request.header("Accept") == (endpoint == .walletInvitePass ? "application/vnd.apple.pkpass, application/json" : "application/json"))
         if let body = endpoint.body {
             #expect(request.header("Content-Type") == "application/json")
             #expect(request.canonicalJSON == body)
@@ -376,6 +385,15 @@ struct APIClientResponseTests {
 
 @Suite("APIClient errors")
 struct APIClientErrorTests {
+    @Test func walletPassFailuresReachTheCaller() async {
+        let unavailable = StubServer(always: .json(#"{"error":"Apple Wallet passes aren't set up on this server."}"#, status: 503))
+        await #expect(throws: APIError.server("Apple Wallet passes aren't set up on this server.")) {
+            try await unavailable.client().walletInvitePass()
+        }
+        let signedOut = StubServer(always: .json("{}", status: 401))
+        await #expect(throws: APIError.signedOut) { try await signedOut.client().resetWalletInvitePass() }
+    }
+
     @Test func chatLinkFailuresReachTheCaller() async {
         let server = StubServer(always: .json(#"{"error":"That chat isn't there anymore."}"#, status: 404))
         let error = APIError.server("That chat isn't there anymore.")

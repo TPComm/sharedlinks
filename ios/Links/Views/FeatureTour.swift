@@ -5,6 +5,7 @@ import SwiftUI
 /// Add a stable case in display order, its page content below, and a UI test assertion.
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
+    case walletInvitePass
 
     var id: String { rawValue }
 
@@ -68,6 +69,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .senderCatchUp:
             Page(symbol: "checkmark.circle", title: "Let Friends Know You're Caught Up",
                  body: "Mark the last link from a friend as seen and Links lets them know you're caught up across your chats. No repeat until they send more and you catch up again.",
+                 action: nil)
+        case .walletInvitePass:
+            Page(symbol: "wallet.pass", title: "Invite Friends With Apple Wallet",
+                 body: "Add your Links invite pass to Apple Wallet from Profile → People. Friends can scan its QR code to join Links and start a chat with you.",
                  action: nil)
         }
     }

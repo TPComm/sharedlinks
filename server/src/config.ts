@@ -1,5 +1,14 @@
 import { resolve } from "node:path";
 
+export interface WalletPassConfig {
+  passTypeId: string;
+  teamId: string;
+  certFile: string;
+  keyFile: string;
+  keyPassphrase: string;
+  wwdrCertFile: string;
+}
+
 export interface Config {
   port: number;
   hostname: string;
@@ -41,6 +50,7 @@ export interface Config {
   apnsKey: { keyId: string; keyFile: string } | null;
   /** Overridable for tests, like workosApi. */
   apnsHosts: Record<ApnsEnv, string>;
+  walletPass: WalletPassConfig | null;
 }
 
 export type ApnsEnv = "production" | "sandbox";
@@ -50,6 +60,11 @@ export const DEFAULT_SUPPORT_EMAIL = "support@tpcomm.co";
 
 export function configFromEnv(env: Record<string, string | undefined> = process.env): Config {
   const port = Number(env.PORT ?? 8000);
+  const passTypeId = env.WALLET_PASS_TYPE_ID?.trim();
+  const teamId = (env.WALLET_TEAM_ID ?? env.APNS_TEAM_ID)?.trim();
+  const certFile = env.WALLET_PASS_CERT_FILE?.trim();
+  const keyFile = env.WALLET_PASS_KEY_FILE?.trim();
+  const wwdrCertFile = env.WALLET_WWDR_CERT_FILE?.trim();
   return {
     port,
     hostname: env.HOST ?? "0.0.0.0",
@@ -84,5 +99,13 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
       production: (env.APNS_HOST ?? "https://api.push.apple.com").replace(/\/+$/, ""),
       sandbox: (env.APNS_SANDBOX_HOST ?? "https://api.sandbox.push.apple.com").replace(/\/+$/, ""),
     },
+    walletPass: passTypeId && teamId && certFile && keyFile && wwdrCertFile ? {
+      passTypeId,
+      teamId,
+      certFile: resolve(certFile),
+      keyFile: resolve(keyFile),
+      keyPassphrase: env.WALLET_PASS_KEY_PASSPHRASE ?? "",
+      wwdrCertFile: resolve(wwdrCertFile),
+    } : null,
   };
 }

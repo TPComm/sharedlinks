@@ -74,6 +74,11 @@ itself off, and TipKit tips then point out the gestures once each.
 
 In a chat's info, create and share an **Invite Link** so friends with a Links account can join. New users can create an account, then open the chat link again to join.
 
+In **Profile → People**, tap **Add Invite Pass to Wallet** for a reusable invitation. Each friend
+who scans its QR code and opens the invite in Links gets a private chat with you, not Everyone.
+Use **Reset Invite QR Code** to stop the old code from working, then add the updated pass to
+Wallet. Resetting the code leaves existing chats alone.
+
 ## Feature tours
 
 New features appear once per device after the welcome tour, and can be replayed from
@@ -273,6 +278,22 @@ Instead of `APNS_KEY_FILE`, `APNS_KEY_P8` can hold the `.p8`'s contents (for exa
 store). `APNS_TOPIC` is the app's bundle ID (`LINKS_BUNDLE_ID`). Without a key the server logs one warning
 at startup and sends nothing.
 
+**Apple Wallet invite passes:** Register a Pass Type ID in the Apple Developer account and issue
+a Pass Type ID certificate for it. Install the signer certificate, private key and the Apple WWDR
+intermediate that issued the signer certificate as PEM files readable by the `links` service
+(for example under `/etc/links`, with the private key owned by `root:links` and mode `640`).
+Set these in `/etc/links/links.env` and restart the service when ready. Pass signing uses
+`openssl` on the server; the offline pass tests also use `unzip`.
+
+| Setting | Value |
+| --- | --- |
+| `WALLET_PASS_TYPE_ID` | Pass Type ID (for Links production: `pass.com.tpcomm.links.invite`) |
+| `WALLET_TEAM_ID` | Apple Developer team ID (for Links production: `9F2D9SPG9Z`); falls back to `APNS_TEAM_ID` if unset |
+| `WALLET_PASS_CERT_FILE` | Path to the PEM Pass Type ID certificate |
+| `WALLET_PASS_KEY_FILE` | Path to the PEM private key for that certificate |
+| `WALLET_PASS_KEY_PASSPHRASE` | Optional passphrase for an encrypted private key; empty by default |
+| `WALLET_WWDR_CERT_FILE` | Path to the PEM Apple WWDR intermediate certificate for the signer |
+
 **Backups off the box:** `rsync -a root@203.0.113.7:/var/lib/links/backups/ ./backups/`
 
 **Restoring:** alongside the `.db`, copy `backups/photos/*` into `DATA_DIR/photos` and `backups/report-photos/*` into `DATA_DIR/report-photos`.
@@ -399,7 +420,7 @@ API endpoints except sign-in need `Authorization: Bearer <session token>`; pages
 | GET | `/share-sheet.webp`, `/queue-widget.webp`, `/link-reactions.webp` | public cropped iPhone screenshots with fictional sample data, embedded in the server binary for the landing page |
 | GET | `/auth/authorize` | `?code_challenge=&state=[&screen_hint=sign-up]` → redirects to AuthKit |
 | GET | `/auth/callback` | AuthKit's redirect; bounces to `sharedlinks://auth/callback?code=…` |
-| POST | `/api/auth/token` | `{code, code_verifier, invite?}` → `{token, user, claimable, group_id}`; new accounts start without chats unless they redeem a personal invite via its link token. `group_id` is the chat they joined through the invite (null without one) |
+| POST | `/api/auth/token` | `{code, code_verifier, invite?}` → `{token, user, claimable, group_id}`; new accounts start without chats unless they redeem a personal or Wallet invite via its link token. `group_id` is the chat they joined through the invite (null without one) |
 | POST | `/api/auth/logout` | ends this session (and removes its device tokens) |
 | POST | `/api/devices` | `{token, env}`: this session's APNs device token (hex), `env` is `sandbox` or `production` → `{ok, push}` (`push`: whether the server sends any). Registering a token again moves it to this session |
 | DELETE | `/api/devices/:token` | forget one of your device tokens |
@@ -432,6 +453,8 @@ API endpoints except sign-in need `Authorization: Bearer <session token>`; pages
 | POST | `/api/invites/accept` | `{token}` → `{group}`: an existing member joins a reusable chat link without using it up (repeat accepts return the same group; reset/disabled links return 404), or opens or starts a direct chat with the inviter; `group` is null for their own or an admin's invite. An open invite stays pending if the pair already had a chat; a verified recipient uses up an email-bound invite. Invites addressed to verified people already paired with the sender are omitted from the sender's pending list but their links remain usable. Without recorded email verification they can return to an existing direct chat without claiming an email-bound invite, but can't use it to start a new one; 404 for inactive links, 403 for a mismatched or unverified email |
 | GET | `/api/invites/kind/:token` | Public; `{open: true}` for an active reusable chat invite link, `{open: false}` otherwise. No chat or account details |
 | DELETE | `/api/invites/:id` | cancels a pending invite → `{invites}` |
+| GET | `/api/wallet/invite-pass` | Downloads a signed `.pkpass` with my reusable invite QR code (`application/vnd.apple.pkpass`); 503 when Wallet signing is not configured |
+| POST | `/api/wallet/invite-pass/reset` | Replaces my Wallet invite token → `{ok: true}`. The old QR code stops working immediately; fetch a new pass to use the new code |
 | GET | `/invite/:token` | public page for an invite link: who sent it, Open in Links, the Smart App Banner. Loading it never uses the invite up |
 | GET | `/.well-known/apple-app-site-association` | public; which paths open the app (only with `APPLE_APP_IDS`) |
 | GET | `/l/:token` | public link page (optional trailing slash) with only the title, thumbnail and original URL; rich previews and a universal link into the app. Unknown or deleted tokens return 404 |
@@ -448,6 +471,8 @@ Each link includes `token` (its unguessable share token) and `share_url` (the ab
 chat (or return to it if already joined), subject to its member cap, without using the link up.
 Reset or disabled links return the same 404 as an expired personal invite. Signing up with a
 reusable chat link doesn't join the chat; once signed in, open the link again to join.
+`POST /api/invites/accept` also accepts Wallet invite links: they start or open a private chat
+with the inviter and remain reusable until reset or the inviter's account is deleted.
 Adding a `share_url` from this server adds the original URL, with duplicate detection within the destination chat.
 Anyone with that URL can view its title and thumbnail and open the original URL, without seeing the inbox.
 Each link also includes `comment_count` and `last_comment: {person, snippet, at} | null`, scoped to

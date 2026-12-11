@@ -218,6 +218,7 @@ export function openDatabase(dataDir: string, legacyAllowedEmails: string[] = []
   migrateToV22(db);
   migrateToV23(db);
   migrateToV24(db);
+  migrateToV25(db);
   db.transaction(() => {
     const update = db.query("UPDATE links SET share_token = ? WHERE id = ? AND share_token IS NULL");
     for (const row of db.query("SELECT id FROM links WHERE share_token IS NULL").all() as { id: number }[]) {
@@ -304,6 +305,21 @@ function migrateToV24(db: Database) {
       );
       CREATE INDEX IF NOT EXISTS links_sender ON links (added_by);
       PRAGMA user_version = 24;
+    `);
+  })();
+}
+
+function migrateToV25(db: Database) {
+  const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
+  if (user_version >= 25) return;
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS wallet_invite_links (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        token TEXT NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL
+      );
+      PRAGMA user_version = 25;
     `);
   })();
 }
