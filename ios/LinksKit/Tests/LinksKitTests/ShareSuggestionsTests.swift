@@ -1,0 +1,77 @@
+import Foundation
+import Testing
+@testable import LinksKit
+
+@Suite("Share suggestions")
+struct ShareSuggestionsTests {
+    private static let avatar = URL(string: "https://example.com/photos/friend")!
+    private let direct = LinkGroup(id: 42, isDirect: true, members: ["me", "friend"])
+
+    private func state(avatar: URL?, groups: [LinkGroup]) -> InboxState {
+        InboxState(me: "me", users: [
+            LinkUser(id: "me", name: "Me"),
+            LinkUser(id: "friend", name: "Friend", avatar: avatar),
+            LinkUser(id: "other", name: "Other"),
+        ], groups: groups, links: [])
+    }
+
+    @Test func individualSuggestionUsesTheRecipientsPhotoAsASmallSquare() async throws {
+        let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let png = try ProfilePhotoTests.png(width: 512, height: 320)
+        let photo = await suggestion.photo { url in
+            #expect(url == Self.avatar)
+            return png
+        }
+        let size = try ProfilePhotoTests.size(of: #require(photo))
+        #expect(size.width == 240)
+        #expect(size.height == 240)
+        #expect(suggestion.conversationID == "links-group-42")
+        #expect(suggestion.groupName == nil)
+    }
+
+    @Test func missingOrUnreadablePhotosLeaveTheInitialsFallback() async throws {
+        let noAvatar = try #require(ShareSuggestion(in: state(avatar: nil, groups: [direct]), group: direct))
+        let missing = await noAvatar.photo { _ in
+            Issue.record("A recipient without an avatar should not make a request")
+            return nil
+        }
+        #expect(missing == nil)
+
+        let withAvatar = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let unavailable = await withAvatar.photo { _ in nil }
+        let unreadable = await withAvatar.photo { _ in Data("not a photo".utf8) }
+        #expect(unavailable == nil)
+        #expect(unreadable == nil)
+    }
+
+    @Test func groupsKeepTheirArtworkEvenWhenAMemberHasAPhoto() async throws {
+        let named = LinkGroup(id: 13, name: "Movies", members: ["me", "friend"])
+        let multiPerson = LinkGroup(id: 14, members: ["me", "friend", "other"])
+        let everyone = LinkGroup(id: 1, isDefault: true, members: ["me", "friend"])
+        for group in [named, multiPerson, everyone] {
+            let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [group]), group: group))
+            #expect(suggestion.groupName != nil)
+            let photo = await suggestion.photo { _ in
+                Issue.record("Group artwork should not fetch an individual photo")
+                return nil
+            }
+            #expect(photo == nil)
+        }
+    }
+
+    @Test func seededIndividualSuggestionsRefreshForAddedChangedOrRemovedPhotos() throws {
+        let withAvatar = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let noAvatar = try #require(ShareSuggestion(in: state(avatar: nil, groups: [direct]), group: direct))
+        let id = withAvatar.conversationID
+        let previous = [id: Self.avatar.absoluteString]
+        let newAvatar = URL(string: "https://example.com/photos/new-friend")!
+        let changedAvatar = try #require(ShareSuggestion(in: state(avatar: newAvatar, groups: [direct]), group: direct))
+
+        #expect(noAvatar.needsDonation(seeded: [], avatars: [:]))
+        #expect(!noAvatar.needsDonation(seeded: [id], avatars: [:]))
+        #expect(withAvatar.needsDonation(seeded: [id], avatars: [:]))
+        #expect(!withAvatar.needsDonation(seeded: [id], avatars: previous))
+        #expect(changedAvatar.needsDonation(seeded: [id], avatars: previous))
+        #expect(noAvatar.needsDonation(seeded: [id], avatars: previous))
+    }
+}
