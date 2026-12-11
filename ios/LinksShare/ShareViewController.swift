@@ -149,7 +149,7 @@ final class ShareModel {
             } else {
                 phase = .sent
                 if let state = InboxSnapshot.load() {
-                    await ShareSuggestions.donateSend(in: state, groupID: result.link.groupID)
+                    await ShareSuggestions.donateSend(in: state, groupID: result.link.groupID, limitPhotoWait: true)
                 }
             }
             try? await Task.sleep(for: .seconds(1.1))

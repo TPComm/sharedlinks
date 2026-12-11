@@ -79,19 +79,19 @@ import UIKit
 
     /// Donates the chat a link was just sent to: `nil` is the default chat (or, on a server from
     /// before chats, everyone).
-    public static func donateSend(in state: InboxState, groupID: Int? = nil) async {
+    public static func donateSend(in state: InboxState, groupID: Int? = nil, limitPhotoWait: Bool = false) async {
         let group = state.group(groupID) ?? state.preferredGroup
         guard let suggestion = ShareSuggestion(in: state, group: group),
               let session = SessionStore.token else { return }
         if suggestion.avatarURL == nil {
             interaction(for: suggestion, me: state.meUser, photo: nil).donate(completion: nil)
         } else {
-            await donatePhoto(suggestion, me: state.meUser, session: session, afterSend: true)
+            await donatePhoto(suggestion, me: state.meUser, session: session, afterSend: true, limitPhotoWait: limitPhotoWait)
         }
     }
 
     private static func donatePhoto(_ suggestion: ShareSuggestion, me: LinkUser?, session: String,
-                                    afterSend: Bool = false) async {
+                                    afterSend: Bool = false, limitPhotoWait: Bool = false) async {
         let id = suggestion.conversationID
         guard SessionStore.token == session, pendingPhotos[id] == nil else { return }
         let defaults = LinksConfig.sharedDefaults
@@ -103,7 +103,8 @@ import UIKit
         defer { if pendingPhotos[id] == attempt { pendingPhotos[id] = nil } }
 
         let result = await suggestion.donatePhoto(
-            seeded: seeded.contains(id), previousAvatar: avatars[id], load: fetchPhoto,
+            seeded: seeded.contains(id), previousAvatar: avatars[id],
+            load: { await Self.fetchPhoto($0, limitPhotoWait: limitPhotoWait) },
             isCurrent: {
                 guard pendingPhotos[id] == attempt, SessionStore.token == session,
                       let current = InboxSnapshot.load() else { return false }
@@ -135,10 +136,17 @@ import UIKit
         }
     }
 
-    private nonisolated static func fetchPhoto(_ url: URL) async -> Data? {
+    private nonisolated static let briefPhotoSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForResource = 0.25
+        return URLSession(configuration: config)
+    }()
+
+    private nonisolated static func fetchPhoto(_ url: URL, limitPhotoWait: Bool) async -> Data? {
         var request = URLRequest(url: url)
-        request.timeoutInterval = 3
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        request.timeoutInterval = limitPhotoWait ? 0.25 : 3
+        let session = limitPhotoWait ? briefPhotoSession : URLSession.shared
+        guard let (data, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse, http.statusCode == 200,
               data.count <= 2_000_000 else { return nil }
         return data
