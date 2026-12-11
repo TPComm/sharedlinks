@@ -862,7 +862,11 @@ final class AppModel {
             toast = "Sent"
             if tab != .search { tab = .sent }
             fastPollUntil = .now.addingTimeInterval(15)
-            ShareSuggestions.donateSend(in: inbox, groupID: result.link.groupID)
+            let state = inbox, session = sessionID
+            Task {
+                guard session == sessionID else { return }
+                await ShareSuggestions.donateSend(in: state, groupID: result.link.groupID)
+            }
         }
     }
 

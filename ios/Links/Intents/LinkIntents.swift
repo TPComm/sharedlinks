@@ -48,7 +48,7 @@ struct SaveLinkIntent: AppIntent {
                 return .result(value: result.link.url.absoluteString, dialog: "That one's already in Links.")
             }
             if let state = InboxSnapshot.load() {
-                ShareSuggestions.donateSend(in: state, groupID: result.link.groupID)
+                await ShareSuggestions.donateSend(in: state, groupID: result.link.groupID)
                 if let group = state.group(result.link.groupID), !group.isDefault {
                     return .result(value: result.link.url.absoluteString, dialog: "Sent to \(state.title(of: group)).")
                 }

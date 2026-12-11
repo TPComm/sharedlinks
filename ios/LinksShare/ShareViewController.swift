@@ -147,8 +147,10 @@ final class ShareModel {
                 let who = snapshot.map { $0.isMine(result.link) ? "You" : $0.name(of: result.link.addedBy) } ?? "Someone"
                 phase = .duplicate("\(who) already sent this \(LinkFormat.ago(result.link.addedAt).lowercased()).")
             } else {
-                if let state = InboxSnapshot.load() { ShareSuggestions.donateSend(in: state, groupID: result.link.groupID) }
                 phase = .sent
+                if let state = InboxSnapshot.load() {
+                    await ShareSuggestions.donateSend(in: state, groupID: result.link.groupID)
+                }
             }
             try? await Task.sleep(for: .seconds(1.1))
             context?.completeRequest(returningItems: nil)

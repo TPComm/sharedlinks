@@ -12,6 +12,34 @@ public enum AvatarPalette {
     }
 }
 
+struct ShareSuggestion: Sendable {
+    let conversationID: String
+    let recipients: [LinkUser]
+    let groupName: String?
+
+    init?(in state: InboxState, group: LinkGroup?) {
+        let recipients = state.recipients(in: group)
+        guard !recipients.isEmpty else { return nil }
+        self.recipients = recipients
+        conversationID = group?.conversationID ?? LinkGroup.defaultConversationID
+        let named = group.map { !$0.isDefault && !$0.name.trimmingCharacters(in: .whitespaces).isEmpty } ?? false
+        groupName = recipients.count > 1 || named || group?.isDefault == true
+            ? group.map(state.title(of:)) ?? LinkFormat.names(recipients.map(\.name))
+            : nil
+    }
+
+    var avatarURL: URL? { groupName == nil ? recipients.first?.avatar : nil }
+
+    func needsDonation(seeded: Set<String>, avatars: [String: String]) -> Bool {
+        !seeded.contains(conversationID) || avatars[conversationID] != avatarURL?.absoluteString
+    }
+
+    func photo(load: @Sendable (URL) async -> Data?) async -> Data? {
+        guard let url = avatarURL, let data = await load(url) else { return nil }
+        return ProfilePhoto.jpeg(from: data, side: 240)
+    }
+}
+
 #if os(iOS)
 import Intents
 import UIKit
@@ -20,54 +48,92 @@ import UIKit
 /// for the chat it went to, and iOS starts offering that chat in the share sheet's top row (the
 /// one with people from Messages) with the Links badge on it. Tapping it opens the Share
 /// Extension, which reads the chat from the intent's conversation identifier.
-public enum ShareSuggestions {
+@MainActor public enum ShareSuggestions {
     /// The default chat's conversation, the one from before chats; other chats use `links-group-<id>`.
     public static let conversationID = LinkGroup.defaultConversationID
 
     /// Donates the chat a link was just sent to: `nil` is the default chat (or, on a server from
     /// before chats, everyone).
-    public static func donateSend(in state: InboxState, groupID: Int? = nil) {
+    public static func donateSend(in state: InboxState, groupID: Int? = nil) async {
         let group = state.group(groupID) ?? state.preferredGroup
-        let others = state.recipients(in: group)
-        guard !others.isEmpty else { return }
-        let id = group?.conversationID ?? conversationID
-        let named = group.map { !$0.isDefault && !$0.name.trimmingCharacters(in: .whitespaces).isEmpty } ?? false
-        let groupName = others.count > 1 || named || group?.isDefault == true
-            ? INSpeakableString(spokenPhrase: group.map(state.title(of:)) ?? LinkFormat.names(others.map(\.name)))
-            : nil
+        guard let suggestion = ShareSuggestion(in: state, group: group),
+              let session = SessionStore.token else { return }
+        await donate(suggestion, me: state.meUser, session: session)
+    }
+
+    private static func donate(_ suggestion: ShareSuggestion, me: LinkUser?, session: String) async {
+        guard SessionStore.token == session else { return }
+        var photo: Data?
+        if let avatarURL = suggestion.avatarURL {
+            photo = await suggestion.photo(load: fetchPhoto)
+            // The chat, account or photo may have changed while the download was in flight.
+            guard SessionStore.token == session, let current = InboxSnapshot.load() else { return }
+            let group = current.group(conversationID: suggestion.conversationID)
+            guard group != nil || (current.groups.isEmpty && suggestion.conversationID == conversationID),
+                  let updated = ShareSuggestion(in: current, group: group),
+                  updated.avatarURL == avatarURL,
+                  updated.recipients.first?.id == suggestion.recipients.first?.id else { return }
+        }
+        submit(suggestion, me: me, photo: photo)
+    }
+
+    private nonisolated static func fetchPhoto(_ url: URL) async -> Data? {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 3
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              data.count <= 2_000_000 else { return nil }
+        return data
+    }
+
+    private static func submit(_ suggestion: ShareSuggestion, me: LinkUser?, photo: Data?) {
+        let groupName = suggestion.groupName.map { INSpeakableString(spokenPhrase: $0) }
+        let image = photo.map { INImage(imageData: $0) }
         let intent = INSendMessageIntent(
-            recipients: others.map { person(for: $0, isMe: false) }, outgoingMessageType: .outgoingMessageText,
-            content: nil, speakableGroupName: groupName, conversationIdentifier: id, serviceName: nil,
-            sender: state.meUser.map { person(for: $0, isMe: true) }, attachments: nil)
+            recipients: suggestion.recipients.map { person(for: $0, isMe: false, photo: image) },
+            outgoingMessageType: .outgoingMessageText, content: nil, speakableGroupName: groupName,
+            conversationIdentifier: suggestion.conversationID, serviceName: nil,
+            sender: me.map { person(for: $0, isMe: true) }, attachments: nil)
         if groupName != nil {
             intent.setImage(groupImage(), forParameterNamed: \.speakableGroupName)
         }
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = .outgoing
-        interaction.groupIdentifier = id
+        interaction.groupIdentifier = suggestion.conversationID
         interaction.donate(completion: nil)
     }
 
     static let seededKey = "links.shareSuggestions.seededChats"
     static let legacySeededKey = "links.shareSuggestions.seeded"
+    static let avatarsKey = "links.shareSuggestions.seededAvatars"
 
-    /// Donates each chat once, as soon as someone else is in it, rather than waiting for the first
-    /// send (#9): the share sheet can then start suggesting it sooner. iOS decides when a donated
-    /// conversation appears; this only starts the clock.
+    /// Starts suggesting chats before the first send, and updates individual suggestions
+    /// when the recipient adds, replaces, or removes their photo.
     public static func seedIfNeeded(in state: InboxState) {
+        guard let session = SessionStore.token else { return }
         let defaults = LinksConfig.sharedDefaults
         var seeded = Set(defaults.stringArray(forKey: seededKey) ?? [])
         if defaults.bool(forKey: legacySeededKey) { seeded.insert(conversationID) }
+        var avatars = defaults.dictionary(forKey: avatarsKey) as? [String: String] ?? [:]
         let chats: [LinkGroup?] = state.groups.isEmpty ? [nil] : state.groups
         var changed = false
         for group in chats {
-            let id = group?.conversationID ?? conversationID
-            guard !seeded.contains(id), !state.recipients(in: group).isEmpty else { continue }
-            seeded.insert(id)
+            guard let suggestion = ShareSuggestion(in: state, group: group),
+                  suggestion.needsDonation(seeded: seeded, avatars: avatars) else { continue }
+            seeded.insert(suggestion.conversationID)
+            avatars[suggestion.conversationID] = suggestion.avatarURL?.absoluteString
             changed = true
-            donateSend(in: state, groupID: group?.id)
+            if suggestion.avatarURL == nil {
+                submit(suggestion, me: state.meUser, photo: nil)
+            } else {
+                let me = state.meUser
+                Task { await donate(suggestion, me: me, session: session) }
+            }
         }
-        if changed { defaults.set(seeded.sorted(), forKey: seededKey) }
+        if changed {
+            defaults.set(seeded.sorted(), forKey: seededKey)
+            defaults.set(avatars, forKey: avatarsKey)
+        }
     }
 
     /// Forget a chat I've left, so the share sheet stops offering it.
@@ -76,6 +142,9 @@ public enum ShareSuggestions {
         let defaults = LinksConfig.sharedDefaults
         let seeded = (defaults.stringArray(forKey: seededKey) ?? []).filter { $0 != group.conversationID }
         defaults.set(seeded, forKey: seededKey)
+        var avatars = defaults.dictionary(forKey: avatarsKey) as? [String: String] ?? [:]
+        avatars.removeValue(forKey: group.conversationID)
+        defaults.set(avatars, forKey: avatarsKey)
     }
 
     /// Forget donations, e.g. on sign-out.
@@ -83,11 +152,12 @@ public enum ShareSuggestions {
         INInteraction.deleteAll(completion: nil)
         LinksConfig.sharedDefaults.removeObject(forKey: seededKey)
         LinksConfig.sharedDefaults.removeObject(forKey: legacySeededKey)
+        LinksConfig.sharedDefaults.removeObject(forKey: avatarsKey)
     }
 
-    static func person(for user: LinkUser, isMe: Bool) -> INPerson {
+    static func person(for user: LinkUser, isMe: Bool, photo: INImage? = nil) -> INPerson {
         INPerson(personHandle: INPersonHandle(value: user.id, type: .unknown), nameComponents: nil,
-                 displayName: user.name, image: avatarImage(for: user), contactIdentifier: nil,
+                 displayName: user.name, image: photo ?? avatarImage(for: user), contactIdentifier: nil,
                  customIdentifier: user.id, isMe: isMe)
     }
 
