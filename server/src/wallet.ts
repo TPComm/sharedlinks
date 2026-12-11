@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { WalletPassConfig } from "./config.ts";
 
 type PassFile = readonly [name: string, data: Uint8Array];
@@ -47,6 +50,48 @@ function zip(files: PassFile[]): Uint8Array<ArrayBuffer> {
   return new Uint8Array(Buffer.concat([...entries, ...directory, end]));
 }
 
+async function signManifest(config: WalletPassConfig, manifest: Buffer): Promise<Uint8Array> {
+  if (!("certP12" in config)) {
+    return signWithPEM(config, manifest, config.certFile, config.keyFile, config.keyPassphrase);
+  }
+  const dir = await mkdtemp(join(tmpdir(), "links-wallet-"));
+  try {
+    const path = join(dir, "signer.pem");
+    const input = Buffer.from(config.certP12, "base64");
+    await writeFile(path, "", { mode: 0o600, flag: "wx" });
+    const extract = (options: string[]) => Bun.spawn([
+      "openssl", "pkcs12", ...options, "-clcerts", "-nodes",
+      "-passin", "env:WALLET_PASS_CERT_PASSWORD", "-out", path,
+    ], {
+      env: { PATH: process.env.PATH, WALLET_PASS_CERT_PASSWORD: config.certPassword },
+      stdin: input, stdout: "ignore", stderr: "ignore", timeout: 10_000,
+    }).exited;
+    if (await extract([]) !== 0 && await extract(["-legacy"]) !== 0) {
+      throw new Error("Could not extract the Wallet signing certificate and key.");
+    }
+    return await signWithPEM(config, manifest, path, path, "");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function signWithPEM(config: WalletPassConfig, manifest: Buffer, certFile: string, keyFile: string, keyPassphrase: string) {
+  const signer = Bun.spawn([
+    "openssl", "smime", "-binary", "-sign", "-certfile", config.wwdrCertFile,
+    "-signer", certFile, "-inkey", keyFile, "-outform", "DER",
+    "-passin", "env:WALLET_PASS_KEY_PASSPHRASE",
+  ], {
+    env: { PATH: process.env.PATH, WALLET_PASS_KEY_PASSPHRASE: keyPassphrase },
+    stdin: manifest,
+    stdout: "pipe",
+    stderr: "ignore",
+    timeout: 10_000,
+  });
+  const [signature, exitCode] = await Promise.all([new Response(signer.stdout).arrayBuffer(), signer.exited]);
+  if (exitCode !== 0 || !signature.byteLength) throw new Error(`Could not sign the Wallet invite pass (OpenSSL exit ${exitCode}).`);
+  return new Uint8Array(signature);
+}
+
 export async function generateInvitePass(config: WalletPassConfig, opts: {
   userId: string;
   userName: string;
@@ -87,18 +132,6 @@ export async function generateInvitePass(config: WalletPassConfig, opts: {
   const manifest = Buffer.from(JSON.stringify(Object.fromEntries(files.map(([name, data]) =>
     [name, new Bun.CryptoHasher("sha1").update(data).digest("hex")],
   ))));
-  const signer = Bun.spawn([
-    "openssl", "smime", "-binary", "-sign", "-certfile", config.wwdrCertFile,
-    "-signer", config.certFile, "-inkey", config.keyFile, "-outform", "DER",
-    "-passin", "env:WALLET_PASS_KEY_PASSPHRASE",
-  ], {
-    env: { PATH: process.env.PATH, WALLET_PASS_KEY_PASSPHRASE: config.keyPassphrase },
-    stdin: manifest,
-    stdout: "pipe",
-    stderr: "ignore",
-    timeout: 10_000,
-  });
-  const [signature, exitCode] = await Promise.all([new Response(signer.stdout).arrayBuffer(), signer.exited]);
-  if (exitCode !== 0 || !signature.byteLength) throw new Error(`Could not sign the Wallet invite pass (OpenSSL exit ${exitCode}).`);
-  return zip([...files, ["manifest.json", manifest], ["signature", new Uint8Array(signature)]]);
+  const signature = await signManifest(config, manifest);
+  return zip([...files, ["manifest.json", manifest], ["signature", signature]]);
 }

@@ -1,13 +1,13 @@
 import { resolve } from "node:path";
 
-export interface WalletPassConfig {
+export type WalletPassConfig = {
   passTypeId: string;
   teamId: string;
-  certFile: string;
-  keyFile: string;
-  keyPassphrase: string;
   wwdrCertFile: string;
-}
+} & (
+  | { certP12: string; certPassword: string }
+  | { certFile: string; keyFile: string; keyPassphrase: string }
+);
 
 export interface Config {
   port: number;
@@ -64,6 +64,12 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
   const teamId = (env.WALLET_TEAM_ID ?? env.APNS_TEAM_ID)?.trim();
   const certFile = env.WALLET_PASS_CERT_FILE?.trim();
   const keyFile = env.WALLET_PASS_KEY_FILE?.trim();
+  const certP12 = env.WALLET_PASS_CERT_P12?.trim();
+  const signer = certP12
+    ? { certP12, certPassword: env.WALLET_PASS_CERT_PASSWORD ?? "" }
+    : certFile && keyFile
+      ? { certFile: resolve(certFile), keyFile: resolve(keyFile), keyPassphrase: env.WALLET_PASS_KEY_PASSPHRASE ?? "" }
+      : null;
   const wwdrCertFile = env.WALLET_WWDR_CERT_FILE?.trim();
   return {
     port,
@@ -99,13 +105,11 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
       production: (env.APNS_HOST ?? "https://api.push.apple.com").replace(/\/+$/, ""),
       sandbox: (env.APNS_SANDBOX_HOST ?? "https://api.sandbox.push.apple.com").replace(/\/+$/, ""),
     },
-    walletPass: passTypeId && teamId && certFile && keyFile && wwdrCertFile ? {
+    walletPass: passTypeId && teamId && wwdrCertFile && signer ? {
       passTypeId,
       teamId,
-      certFile: resolve(certFile),
-      keyFile: resolve(keyFile),
-      keyPassphrase: env.WALLET_PASS_KEY_PASSPHRASE ?? "",
       wwdrCertFile: resolve(wwdrCertFile),
+      ...signer,
     } : null,
   };
 }

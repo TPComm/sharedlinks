@@ -6,6 +6,13 @@ import { generateInvitePass } from "../../src/wallet.ts";
 import { unzipPass, walletEnv } from "../wallet-fixtures.ts";
 import { PNG, tempDir } from "./helpers.ts";
 
+async function verifySignature(dir: string) {
+  const verify = Bun.spawnSync(["openssl", "smime", "-verify", "-binary", "-inform", "DER",
+    "-CAfile", "wwdr.pem", "-content", "manifest.json", "-in", "signature"], { cwd: dir });
+  expect(verify.exitCode, verify.stderr.toString()).toBe(0);
+  expect(verify.stdout).toEqual(Buffer.from(await Bun.file(join(dir, "manifest.json")).bytes()));
+}
+
 test("configures Wallet only with all signing settings and falls back to the APNs team", () => {
   const env = {
     WALLET_PASS_TYPE_ID: "pass.com.example.links.invite",
@@ -28,7 +35,8 @@ test("configures Wallet only with all signing settings and falls back to the APN
 test("packages the QR pass and verifies its manifest and detached signature", async () => {
   const { dir, cleanup } = tempDir();
   try {
-    const config = configFromEnv(walletEnv(dir)).walletPass!;
+    const env = walletEnv(dir);
+    const config = configFromEnv(env).walletPass!;
     const inviteUrl = "https://links.example.com/invite/friend";
     const opts = { userId: "user_123", userName: "Zoë", inviteUrl, iconPng: PNG };
     const pass = await generateInvitePass(config, opts);
@@ -47,11 +55,33 @@ test("packages the QR pass and verifies its manifest and detached signature", as
     expect(manifest).toEqual(Object.fromEntries(await Promise.all(names.map(async (name) => [
       name, createHash("sha1").update(await Bun.file(join(dir, name)).bytes()).digest("hex"),
     ]))));
-    const verify = Bun.spawnSync(["openssl", "smime", "-verify", "-binary", "-inform", "DER",
-      "-CAfile", "wwdr.pem", "-content", "manifest.json", "-in", "signature"], { cwd: dir });
-    expect(verify.exitCode, verify.stderr.toString()).toBe(0);
-    expect(verify.stdout).toEqual(Buffer.from(await Bun.file(join(dir, "manifest.json")).bytes()));
-    await expect(generateInvitePass({ ...config, keyPassphrase: "wrong" }, opts)).rejects.toThrow("Could not sign");
+    await verifySignature(dir);
+    const badConfig = configFromEnv({ ...env, WALLET_PASS_KEY_PASSPHRASE: "wrong" }).walletPass!;
+    await expect(generateInvitePass(badConfig, opts)).rejects.toThrow("Could not sign");
+  } finally {
+    cleanup();
+  }
+});
+
+test("signs passes from a PKCS#12 bundle supplied through the environment", async () => {
+  const { dir, cleanup } = tempDir();
+  try {
+    const { WALLET_PASS_CERT_FILE, WALLET_PASS_KEY_FILE, WALLET_PASS_KEY_PASSPHRASE, ...env } = walletEnv(dir);
+    const password = "test PKCS#12 password";
+    const exported = Bun.spawnSync(["openssl", "pkcs12", "-export",
+      "-in", WALLET_PASS_CERT_FILE, "-inkey", WALLET_PASS_KEY_FILE,
+      "-passin", `pass:${WALLET_PASS_KEY_PASSPHRASE}`, "-passout", `pass:${password}`], { cwd: dir });
+    expect(exported.exitCode, exported.stderr.toString()).toBe(0);
+    const p12Env = { ...env, WALLET_PASS_CERT_P12: exported.stdout.toString("base64"), WALLET_PASS_CERT_PASSWORD: password };
+    const config = configFromEnv(p12Env).walletPass!;
+    expect(configFromEnv({ ...p12Env, WALLET_PASS_CERT_P12: "" }).walletPass).toBeNull();
+    const opts = { userId: "user_123", userName: "Links User", inviteUrl: "https://links.example.com/invite/friend", iconPng: PNG };
+    const path = join(dir, "invite.pkpass");
+    await Bun.write(path, await generateInvitePass(config, opts));
+    unzipPass(dir, path, "-o");
+    await verifySignature(dir);
+    const wrongPassword = configFromEnv({ ...p12Env, WALLET_PASS_CERT_PASSWORD: "wrong" }).walletPass!;
+    await expect(generateInvitePass(wrongPassword, opts)).rejects.toThrow("Could not extract");
   } finally {
     cleanup();
   }

@@ -279,18 +279,21 @@ store). `APNS_TOPIC` is the app's bundle ID (`LINKS_BUNDLE_ID`). Without a key t
 at startup and sends nothing.
 
 **Apple Wallet invite passes:** Register a Pass Type ID in the Apple Developer account and issue
-a Pass Type ID certificate for it. Install the signer certificate, private key and the Apple WWDR
-intermediate that issued the signer certificate as PEM files readable by the `links` service
-(for example under `/etc/links`, with the private key owned by `root:links` and mode `640`).
-Set these in `/etc/links/links.env` and restart the service when ready. Pass signing uses
+a Pass Type ID certificate for it. Supply the signer certificate and private key as either a
+base64-encoded PKCS#12 bundle or two PEM files. In both cases install the Apple WWDR intermediate
+that issued the signer certificate as a PEM file readable by the `links` service. Store any PEM
+private key under `/etc/links`, owned by `root:links` with mode `640`. Put the settings in
+`/etc/links/links.env` (or inject secrets through the service environment). Pass signing uses
 `openssl` on the server; the offline pass tests also use `unzip`.
 
 | Setting | Value |
 | --- | --- |
 | `WALLET_PASS_TYPE_ID` | Pass Type ID (for Links production: `pass.com.tpcomm.links.invite`) |
 | `WALLET_TEAM_ID` | Apple Developer team ID (for Links production: `9F2D9SPG9Z`); falls back to `APNS_TEAM_ID` if unset |
-| `WALLET_PASS_CERT_FILE` | Path to the PEM Pass Type ID certificate |
-| `WALLET_PASS_KEY_FILE` | Path to the PEM private key for that certificate |
+| `WALLET_PASS_CERT_P12` | Base64 PKCS#12 bundle containing the Pass Type ID certificate and private key; takes precedence over the PEM files |
+| `WALLET_PASS_CERT_PASSWORD` | Password for the PKCS#12 bundle; empty by default |
+| `WALLET_PASS_CERT_FILE` | Path to the PEM Pass Type ID certificate when not using PKCS#12 |
+| `WALLET_PASS_KEY_FILE` | Path to the matching PEM private key when not using PKCS#12 |
 | `WALLET_PASS_KEY_PASSPHRASE` | Optional passphrase for an encrypted private key; empty by default |
 | `WALLET_WWDR_CERT_FILE` | Path to the PEM Apple WWDR intermediate certificate for the signer |
 
