@@ -75,6 +75,17 @@ struct ShareSuggestionsTests {
         #expect(noAvatar.needsDonation(seeded: [id], avatars: previous))
     }
 
+    @Test func legacyPhotoURLTriggersRemovalButDoesNotConfirmAnUnchangedPhoto() throws {
+        let removed = try #require(ShareSuggestion(in: state(avatar: nil, groups: [direct]), group: direct))
+        let unchanged = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let id = removed.conversationID
+        let legacy = [id: Self.avatar.absoluteString]
+
+        #expect(removed.needsDonation(seeded: [id], avatars: [:], legacyAvatars: legacy))
+        #expect(unchanged.needsDonation(seeded: [id], avatars: [:], legacyAvatars: legacy))
+        #expect(!removed.needsDonation(seeded: [id], avatars: [:], legacyAvatars: [:]))
+    }
+
     @Test @MainActor func failedPhotoDownloadLeavesOldDonationAndRetriesTheSameURL() async throws {
         let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
         let previous = "https://example.com/photos/old-friend"
