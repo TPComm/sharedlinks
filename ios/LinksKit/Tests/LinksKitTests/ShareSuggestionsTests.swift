@@ -95,6 +95,8 @@ struct ShareSuggestionsTests {
             donate: { _ in Issue.record("An unavailable image cannot be donated as a photo"); return true })
         #expect(unavailable == .unavailable)
         #expect(suggestion.needsDonation(seeded: [suggestion.conversationID], avatars: [suggestion.conversationID: previous]))
+        #expect(unavailable.shouldDonateInitials(afterSend: true, seeded: true))
+        #expect(!unavailable.shouldDonateInitials(afterSend: false, seeded: true))
 
         let png = try ProfilePhotoTests.png(width: 80, height: 80)
         var events: [String] = []
@@ -125,6 +127,7 @@ struct ShareSuggestionsTests {
             seeded: true, previousAvatar: nil, load: { _ in png }, isCurrent: { true },
             delete: { _ in true }, donate: { _ in false })
         #expect(donationFailed == .failed)
+        #expect(!donationFailed.shouldDonateInitials(afterSend: true, seeded: true))
     }
 
     @Test @MainActor func anotherSendWithTheSamePhotoDoesNotDeleteHistory() async throws {

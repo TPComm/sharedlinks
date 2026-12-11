@@ -43,6 +43,10 @@ struct ShareSuggestion: Sendable {
 
     enum PhotoDonation: Equatable {
         case unavailable, failed, donated(String)
+
+        func shouldDonateInitials(afterSend: Bool, seeded: Bool) -> Bool {
+            self == .unavailable && (afterSend || !seeded)
+        }
     }
 
     @MainActor
@@ -117,14 +121,11 @@ import UIKit
                     }
                 }
             })
-        switch result {
-        case .donated(let avatar):
+        if case .donated(let avatar) = result {
             recordDonation(id, avatar: avatar, in: defaults)
-        case .unavailable where avatars[id] == nil && (afterSend || !seeded.contains(id)):
+        } else if result.shouldDonateInitials(afterSend: afterSend, seeded: seeded.contains(id)) {
             interaction(for: suggestion, me: me, photo: nil).donate(completion: nil)
-            recordDonation(id, avatar: nil, in: defaults)
-        default:
-            break
+            if !seeded.contains(id) { recordDonation(id, avatar: nil, in: defaults) }
         }
     }
 
