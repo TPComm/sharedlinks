@@ -34,7 +34,7 @@ struct ShareSuggestion: Sendable {
         !seeded.contains(conversationID) || avatars[conversationID] != avatarURL?.absoluteString
     }
 
-    func seededAvatar(after photo: Data?) -> String? { avatarURL?.absoluteString }
+    func seededAvatar(after photo: Data?) -> String? { photo == nil ? nil : avatarURL?.absoluteString }
 
     func photo(load: @Sendable (URL) async -> Data?) async -> Data? {
         guard let url = avatarURL, let data = await load(url) else { return nil }
@@ -56,33 +56,43 @@ import UIKit
 
     /// Donates the chat a link was just sent to: `nil` is the default chat (or, on a server from
     /// before chats, everyone).
-    public static func donateSend(in state: InboxState, groupID: Int? = nil) async {
+    public static func donateSend(in state: InboxState, groupID: Int? = nil, limitPhotoWait: Bool = false) async {
         let group = state.group(groupID) ?? state.preferredGroup
         guard let suggestion = ShareSuggestion(in: state, group: group),
               let session = SessionStore.token else { return }
-        await donate(suggestion, me: state.meUser, session: session)
+        guard let photo = await currentPhoto(for: suggestion, session: session, limitPhotoWait: limitPhotoWait) else { return }
+        submit(suggestion, me: state.meUser, photo: photo.data)
     }
 
-    private static func donate(_ suggestion: ShareSuggestion, me: LinkUser?, session: String) async {
-        guard SessionStore.token == session else { return }
-        var photo: Data?
-        if let avatarURL = suggestion.avatarURL {
-            photo = await suggestion.photo(load: fetchPhoto)
-            // The chat, account or photo may have changed while the download was in flight.
-            guard SessionStore.token == session, let current = InboxSnapshot.load() else { return }
-            let group = current.group(conversationID: suggestion.conversationID)
-            guard group != nil || (current.groups.isEmpty && suggestion.conversationID == conversationID),
-                  let updated = ShareSuggestion(in: current, group: group),
-                  updated.avatarURL == avatarURL,
-                  updated.recipients.first?.id == suggestion.recipients.first?.id else { return }
-        }
-        submit(suggestion, me: me, photo: photo)
+    private struct CurrentPhoto {
+        var data: Data?
     }
 
-    private nonisolated static func fetchPhoto(_ url: URL) async -> Data? {
+    private static func currentPhoto(for suggestion: ShareSuggestion, session: String, limitPhotoWait: Bool = false) async -> CurrentPhoto? {
+        guard SessionStore.token == session else { return nil }
+        guard let avatarURL = suggestion.avatarURL else { return CurrentPhoto() }
+        let photo = await suggestion.photo { await Self.fetchPhoto($0, limitPhotoWait: limitPhotoWait) }
+        // The chat, account or photo may have changed while the download was in flight.
+        guard SessionStore.token == session, let current = InboxSnapshot.load() else { return nil }
+        let group = current.group(conversationID: suggestion.conversationID)
+        guard group != nil || (current.groups.isEmpty && suggestion.conversationID == conversationID),
+              let updated = ShareSuggestion(in: current, group: group),
+              updated.avatarURL == avatarURL,
+              updated.recipients.first?.id == suggestion.recipients.first?.id else { return nil }
+        return CurrentPhoto(data: photo)
+    }
+
+    private nonisolated static let briefPhotoSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForResource = 0.25
+        return URLSession(configuration: config)
+    }()
+
+    private nonisolated static func fetchPhoto(_ url: URL, limitPhotoWait: Bool) async -> Data? {
         var request = URLRequest(url: url)
-        request.timeoutInterval = 3
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        request.timeoutInterval = limitPhotoWait ? 0.25 : 3
+        let session = limitPhotoWait ? briefPhotoSession : URLSession.shared
+        guard let (data, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse, http.statusCode == 200,
               data.count <= 2_000_000 else { return nil }
         return data
@@ -107,7 +117,8 @@ import UIKit
 
     static let seededKey = "links.shareSuggestions.seededChats"
     static let legacySeededKey = "links.shareSuggestions.seeded"
-    static let avatarsKey = "links.shareSuggestions.seededAvatars"
+    static let avatarsKey = "links.shareSuggestions.donatedAvatars"
+    private static var pendingPhotos: [String: UUID] = [:]
 
     /// Starts suggesting chats before the first send, and updates individual suggestions
     /// when the recipient adds, replaces, or removes their photo.
@@ -122,14 +133,36 @@ import UIKit
         for group in chats {
             guard let suggestion = ShareSuggestion(in: state, group: group),
                   suggestion.needsDonation(seeded: seeded, avatars: avatars) else { continue }
-            seeded.insert(suggestion.conversationID)
-            avatars[suggestion.conversationID] = suggestion.seededAvatar(after: nil)
-            changed = true
+            let id = suggestion.conversationID
             if suggestion.avatarURL == nil {
+                seeded.insert(id)
+                avatars.removeValue(forKey: id)
+                changed = true
                 submit(suggestion, me: state.meUser, photo: nil)
-            } else {
+            } else if pendingPhotos[id] == nil {
+                let firstSeed = !seeded.contains(id)
+                let pending = UUID()
+                pendingPhotos[id] = pending
                 let me = state.meUser
-                Task { await donate(suggestion, me: me, session: session) }
+                Task {
+                    let photo = await currentPhoto(for: suggestion, session: session)
+                    guard pendingPhotos[id] == pending else { return }
+                    pendingPhotos.removeValue(forKey: id)
+                    guard let photo else { return }
+                    let avatar = suggestion.seededAvatar(after: photo.data)
+                    guard firstSeed || avatar != nil else { return }
+                    submit(suggestion, me: me, photo: photo.data)
+                    if firstSeed {
+                        var seeded = Set(defaults.stringArray(forKey: seededKey) ?? [])
+                        seeded.insert(id)
+                        defaults.set(seeded.sorted(), forKey: seededKey)
+                    }
+                    if let avatar {
+                        var donated = defaults.dictionary(forKey: avatarsKey) as? [String: String] ?? [:]
+                        donated[id] = avatar
+                        defaults.set(donated, forKey: avatarsKey)
+                    }
+                }
             }
         }
         if changed {
@@ -141,6 +174,7 @@ import UIKit
     /// Forget a chat I've left, so the share sheet stops offering it.
     public static func forget(_ group: LinkGroup) {
         INInteraction.delete(with: group.conversationID, completion: nil)
+        pendingPhotos.removeValue(forKey: group.conversationID)
         let defaults = LinksConfig.sharedDefaults
         let seeded = (defaults.stringArray(forKey: seededKey) ?? []).filter { $0 != group.conversationID }
         defaults.set(seeded, forKey: seededKey)
@@ -152,6 +186,7 @@ import UIKit
     /// Forget donations, e.g. on sign-out.
     public static func deleteAll() {
         INInteraction.deleteAll(completion: nil)
+        pendingPhotos.removeAll()
         LinksConfig.sharedDefaults.removeObject(forKey: seededKey)
         LinksConfig.sharedDefaults.removeObject(forKey: legacySeededKey)
         LinksConfig.sharedDefaults.removeObject(forKey: avatarsKey)
