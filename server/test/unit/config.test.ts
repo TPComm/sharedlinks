@@ -26,6 +26,7 @@ describe("configFromEnv", () => {
       apnsTopic: "",
       apnsKey: null,
       apnsHosts: { production: "https://api.push.apple.com", sandbox: "https://api.sandbox.push.apple.com" },
+      walletPass: null,
     });
   });
 

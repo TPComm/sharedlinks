@@ -15,6 +15,7 @@ import {
   killAll, locateBinary, pkce, request, runProcess, s256, startEgressTrap, startServer, until, withLogs, type Server,
 } from "./harness.ts";
 import { seedEveryoneMember } from "../unit/helpers.ts";
+import { unzipPass, walletEnv } from "../wallet-fixtures.ts";
 
 const CLIENT_ID = "client_E2E";
 const PUBLIC_URL = "https://links.e2e.test";
@@ -200,6 +201,30 @@ afterAll(() => {
   fakeOrigin.stop(true);
   egress.stop();
   rmSync(tmp, { recursive: true, force: true });
+});
+
+e2e("signs an invite pass using the compiled binary's embedded icon", async () => {
+  const dataDir = join(tmp, "wallet");
+  mkdirSync(dataDir);
+  const session = await cli(dataDir, "mint-session", "wallet@example.com", "Wallet");
+  expect(session.code, session.logs()).toBe(0);
+  const server = await startServer("Wallet pass", binary, { cwd, env: env({ ...walletEnv(dataDir), DATA_DIR: dataDir }) });
+  try {
+    const res = await fetch(`${server.url}/api/wallet/invite-pass`, {
+      headers: { Authorization: `Bearer ${session.stdout.trim()}` },
+    });
+    expect(res.status).toBe(200);
+    const path = join(dataDir, "invite.pkpass");
+    await Bun.write(path, res);
+    unzipPass(dataDir, path, "-o");
+    const icon = await fetch(`${server.url}/icon.png`);
+    expect(await Bun.file(join(dataDir, "icon.png")).bytes()).toEqual(new Uint8Array(await icon.arrayBuffer()));
+    const { barcodes } = await Bun.file(join(dataDir, "pass.json")).json();
+    const page = await request(server.url, new URL(barcodes[0].message).pathname);
+    expect(page.status).toBe(200);
+  } finally {
+    await server.stop();
+  }
 });
 
 describe("a day with Links", () => {
@@ -606,7 +631,7 @@ describe("a day with Links", () => {
     const snapshot = new Database(file, { readonly: true });
     try {
       expect(snapshot.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
-      expect(snapshot.query("PRAGMA user_version").get()).toEqual({ user_version: 24 });
+      expect(snapshot.query("PRAGMA user_version").get()).toEqual({ user_version: 25 });
       expect(snapshot.query("SELECT id, url FROM links ORDER BY id").all())
         .toEqual(live.links.map((l: any) => ({ id: l.id, url: l.url })).sort((a: any, b: any) => a.id - b.id));
       expect(snapshot.query("SELECT name FROM users WHERE id = ?").get(alice.id)).toEqual({ name: "Ally A" });
@@ -697,10 +722,10 @@ describe("upgrading a database from the web-app days (v0)", () => {
     if (server?.running) await server.stop();
   });
 
-  e2e("migrates to user_version 24 and keeps the history under legacy people", async () => {
+  e2e("migrates to user_version 25 and keeps the history under legacy people", async () => {
     const db = new Database(join(dataDir, "links.db"), { readonly: true });
     try {
-      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 24 });
+      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 25 });
       expect((db.query("SELECT sql FROM sqlite_master WHERE name = 'links'").get() as { sql: string }).sql).toContain("AUTOINCREMENT");
       expect(db.query("SELECT name FROM sqlite_master WHERE name = 'people'").get()).toBeNull();
     } finally {

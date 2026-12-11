@@ -10,6 +10,7 @@ import { changelogPage, landingPage } from "./landing.ts";
 import { REPORT_REASONS } from "./moderation.ts";
 import { fetchMetadata, PREVIEW_VERSION } from "./previews.ts";
 import { Pusher, type PushOptions } from "./push.ts";
+import { generateInvitePass } from "./wallet.ts";
 // Embedded in the compiled binary (bun build --compile), for invite pages and their link previews.
 import iconPath from "../../assets/icon/previews/B/default-256.png" with { type: "file" };
 import appPreviewPath from "../../assets/landing/inbox.png" with { type: "file" };
@@ -1075,12 +1076,38 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         return json({ invites: accounts.pendingInvites(me) });
       }),
     },
+    "/api/wallet/invite-pass": {
+      GET: route(async (_req, me) => {
+        if (!config.walletPass) return json({ error: "Apple Wallet passes aren't set up on this server." }, 503);
+        const { token, name } = asUser(me, () => ({
+          token: accounts.walletInviteToken(me),
+          name: accounts.mePayload(me).user.name,
+        }));
+        const pass = await generateInvitePass(config.walletPass, {
+          userId: me,
+          userName: name,
+          inviteUrl: `${config.publicUrl}/invite/${token}`,
+          iconPng: new Uint8Array(await Bun.file(iconPath).arrayBuffer()),
+        });
+        return new Response(pass, { headers: {
+          "Content-Type": "application/vnd.apple.pkpass",
+          "Content-Disposition": 'attachment; filename="links-invite.pkpass"',
+          "Cache-Control": "no-store",
+        } });
+      }),
+    },
+    "/api/wallet/invite-pass/reset": {
+      POST: route((_req, me) => {
+        asUser(me, () => accounts.resetWalletInviteToken(me));
+        return json({ ok: true });
+      }),
+    },
     "/invite/:token": {
       GET: (req: Request & { params: { token: string } }) => {
         const { token } = req.params;
         if (!INVITE_TOKEN_RE.test(token)) return new Response("Not found\n", { status: 404 });
         const open = accounts.openInvite(token);
-        const invite = open ? { ...open, open: true } : accounts.pendingInvite(token);
+        const invite = open ? { ...open, open: true } : accounts.pendingInvite(token) ?? accounts.walletInvite(token);
         return new Response(invitePage(config, token, invite), {
           status: invite ? 200 : 404,
           headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },

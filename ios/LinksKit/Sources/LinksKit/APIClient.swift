@@ -50,8 +50,8 @@ public struct APIClient: Sendable {
         return baseURL.appending(path: "auth/authorize").appending(queryItems: items)
     }
 
-    /// `invite` is the token from an invite link opened before signing in; the server uses it up, and
-    /// the result's `groupID` is the chat it took them to.
+    /// `invite` is the token from an invite link opened before signing in; the result's `groupID`
+    /// is the chat it took them to, if they joined one.
     public func exchange(code: String, verifier: String, invite: String? = nil) async throws -> SignInResult {
         var body: [String: Any] = ["code": code, "code_verifier": verifier]
         if let invite { body["invite"] = invite }
@@ -310,6 +310,19 @@ public struct APIClient: Sendable {
         if let groupID { body["group_id"] = groupID }
         let r: InviteEnvelope = try await send("POST", "api/invites", json: body)
         return r.invite
+    }
+
+    public func walletInvitePass() async throws -> Data {
+        var req = request("GET", "api/wallet/invite-pass")
+        req.setValue("application/vnd.apple.pkpass, application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await perform(req)
+        try check(response, data)
+        return data
+    }
+
+    public func resetWalletInvitePass() async throws {
+        let (data, response) = try await perform(request("POST", "api/wallet/invite-pass/reset"))
+        try check(response, data)
     }
 
     /// An invite link opened while signed in: joins the chat it's for and returns it, or nil when

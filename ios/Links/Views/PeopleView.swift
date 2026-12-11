@@ -1,4 +1,5 @@
 import LinksKit
+import PassKit
 import SwiftUI
 
 /// Profile → People: the people I share a chat with, the invites I sent that nobody has used yet, and
@@ -7,6 +8,15 @@ struct PeopleList: View {
     @Environment(AppModel.self) private var model
     @State private var inviting = false
     @State private var failure: String?
+    @State private var loadingPass = false
+    @State private var resettingPass = false
+    @State private var confirmReset = false
+    @State private var passToAdd: WalletSheet?
+
+    private struct WalletSheet: Identifiable {
+        let id = UUID()
+        let sheet: AddPassSheet
+    }
 
     private var people: [LinkUser] { [model.me].compactMap { $0 } + model.inbox.otherPeople }
 
@@ -15,6 +25,22 @@ struct PeopleList: View {
             Section {
                 Button("Invite a Friend", systemImage: "person.badge.plus") { inviting = true }
                     .accessibilityIdentifier("inviteFriend")
+                Button {
+                    Task { await addWalletInvitePass() }
+                } label: {
+                    HStack {
+                        Label("Add Invite Pass to Wallet", systemImage: "wallet.pass")
+                        if loadingPass {
+                            Spacer()
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(loadingPass || resettingPass)
+                .accessibilityIdentifier("walletInvitePass")
+                Button("Reset Invite QR Code", systemImage: "arrow.triangle.2.circlepath") { confirmReset = true }
+                    .disabled(loadingPass || resettingPass)
+                    .accessibilityIdentifier("resetWalletInvitePass")
             } footer: {
                 if model.inbox.otherPeople.isEmpty {
                     Text("It’s just you here. Invite someone to start sharing.")
@@ -70,7 +96,45 @@ struct PeopleList: View {
         .sheet(isPresented: $inviting) {
             InviteSheet().environment(model)
         }
+        .sheet(item: $passToAdd) { $0.sheet }
+        .confirmationDialog("Reset Invite QR Code?", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("Reset Invite QR Code", role: .destructive) {
+                Task { await resetWalletInvitePass() }
+            }
+        } message: {
+            Text("Old QR codes will stop working. You’ll need to add the updated pass to Apple Wallet.")
+        }
         .failureAlert($failure)
+    }
+
+    private func addWalletInvitePass() async {
+        guard PKAddPassesViewController.canAddPasses() else {
+            failure = "Apple Wallet passes can’t be added on this device."
+            return
+        }
+        loadingPass = true
+        defer { loadingPass = false }
+        do {
+            let data = try await model.walletInvitePass()
+            let pass = try PKPass(data: data)
+            guard let sheet = AddPassSheet(pass: pass) else {
+                failure = "The invite pass couldn’t be opened in Apple Wallet."
+                return
+            }
+            passToAdd = WalletSheet(sheet: sheet)
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+
+    private func resetWalletInvitePass() async {
+        resettingPass = true
+        defer { resettingPass = false }
+        do {
+            try await model.resetWalletInvitePass()
+        } catch {
+            failure = error.localizedDescription
+        }
     }
 }
 
