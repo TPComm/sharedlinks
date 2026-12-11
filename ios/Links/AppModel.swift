@@ -466,7 +466,12 @@ final class AppModel {
             // poll brings the server's view including that change.
             guard session == sessionID, edits == localEdits else { return }
             isOffline = false
-            if state != inbox { setInbox(state) }
+            if state != inbox {
+                setInbox(state)
+            } else {
+                // A cached inbox can already match the server before its suggestions have photos.
+                ShareSuggestions.seedIfNeeded(in: state)
+            }
             inboxRefresh += 1
         } catch is CancellationError {
             // The scene went inactive; not an outage.
