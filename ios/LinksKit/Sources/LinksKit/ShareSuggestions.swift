@@ -65,6 +65,32 @@ struct ShareSuggestion: Sendable {
     }
 }
 
+@MainActor
+final class ShareSuggestionSeedState {
+    static let seededKey = "links.shareSuggestions.seededChats"
+    static let legacySeededKey = "links.shareSuggestions.seeded"
+    static let legacyAvatarsKey = "links.shareSuggestions.seededAvatars"
+    static let avatarsKey = "links.shareSuggestions.donatedAvatars"
+    static let cleanupKey = "links.shareSuggestions.legacyCleanup.v1"
+    private var cleaningUp = false
+
+    func cleanUpIfNeeded(in defaults: UserDefaults, delete: @MainActor () async -> Bool) async -> Bool {
+        guard !defaults.bool(forKey: Self.cleanupKey), !cleaningUp else { return false }
+        cleaningUp = true
+        defer { cleaningUp = false }
+        guard await delete() else { return false }
+        Self.clear(in: defaults)
+        defaults.set(true, forKey: Self.cleanupKey)
+        return true
+    }
+
+    static func clear(in defaults: UserDefaults) {
+        for key in [seededKey, legacySeededKey, legacyAvatarsKey, avatarsKey] {
+            defaults.removeObject(forKey: key)
+        }
+    }
+}
+
 #if os(iOS)
 import Intents
 import UIKit
@@ -161,33 +187,31 @@ import UIKit
         return interaction
     }
 
-    static let seededKey = "links.shareSuggestions.seededChats"
-    static let legacySeededKey = "links.shareSuggestions.seeded"
-    static let legacyAvatarsKey = "links.shareSuggestions.seededAvatars"
-    static let avatarsKey = "links.shareSuggestions.donatedAvatars"
+    private typealias SeedState = ShareSuggestionSeedState
+    private static let seedState = SeedState()
     private static var pendingPhotos: [String: UUID] = [:]
 
     private static func seededChats(in defaults: UserDefaults) -> Set<String> {
-        var seeded = Set(defaults.stringArray(forKey: seededKey) ?? [])
-        if defaults.bool(forKey: legacySeededKey) { seeded.insert(conversationID) }
+        var seeded = Set(defaults.stringArray(forKey: SeedState.seededKey) ?? [])
+        if defaults.bool(forKey: SeedState.legacySeededKey) { seeded.insert(conversationID) }
         return seeded
     }
 
     private static func donatedAvatars(in defaults: UserDefaults) -> [String: String] {
-        defaults.dictionary(forKey: avatarsKey) as? [String: String] ?? [:]
+        defaults.dictionary(forKey: SeedState.avatarsKey) as? [String: String] ?? [:]
     }
 
     private static func legacyAvatars(in defaults: UserDefaults) -> [String: String] {
-        defaults.dictionary(forKey: legacyAvatarsKey) as? [String: String] ?? [:]
+        defaults.dictionary(forKey: SeedState.legacyAvatarsKey) as? [String: String] ?? [:]
     }
 
     private static func clearLegacyAvatar(_ id: String, in defaults: UserDefaults) {
         var avatars = legacyAvatars(in: defaults)
         guard avatars.removeValue(forKey: id) != nil else { return }
         if avatars.isEmpty {
-            defaults.removeObject(forKey: legacyAvatarsKey)
+            defaults.removeObject(forKey: SeedState.legacyAvatarsKey)
         } else {
-            defaults.set(avatars, forKey: legacyAvatarsKey)
+            defaults.set(avatars, forKey: SeedState.legacyAvatarsKey)
         }
     }
 
@@ -196,8 +220,8 @@ import UIKit
         var avatars = donatedAvatars(in: defaults)
         seeded.insert(id)
         avatars[id] = avatar
-        defaults.set(seeded.sorted(), forKey: seededKey)
-        defaults.set(avatars, forKey: avatarsKey)
+        defaults.set(seeded.sorted(), forKey: SeedState.seededKey)
+        defaults.set(avatars, forKey: SeedState.avatarsKey)
         clearLegacyAvatar(id, in: defaults)
     }
 
@@ -206,6 +230,27 @@ import UIKit
     public static func seedIfNeeded(in state: InboxState) {
         guard let session = SessionStore.token else { return }
         let defaults = LinksConfig.sharedDefaults
+        if defaults.bool(forKey: SeedState.cleanupKey) {
+            seed(in: state, session: session, defaults: defaults)
+            return
+        }
+        Task {
+            guard SessionStore.token == session else { return }
+            // Donations from before per-chat suggestions have no group identifier.
+            let cleaned = await seedState.cleanUpIfNeeded(in: defaults) {
+                await withCheckedContinuation { continuation in
+                    INInteraction.deleteAll { error in continuation.resume(returning: error == nil) }
+                }
+            }
+            guard cleaned else { return }
+            pendingPhotos.removeAll()
+            guard let currentSession = SessionStore.token,
+                  let current = InboxSnapshot.load() ?? (currentSession == session ? state : nil) else { return }
+            seed(in: current, session: currentSession, defaults: defaults)
+        }
+    }
+
+    private static func seed(in state: InboxState, session: String, defaults: UserDefaults) {
         // Older builds recorded attempted URLs. They can signal a removal, but not a successful donation.
         let legacy = legacyAvatars(in: defaults)
         let seeded = seededChats(in: defaults)
@@ -230,11 +275,11 @@ import UIKit
         pendingPhotos[group.conversationID] = nil
         INInteraction.delete(with: group.conversationID, completion: nil)
         let defaults = LinksConfig.sharedDefaults
-        let seeded = (defaults.stringArray(forKey: seededKey) ?? []).filter { $0 != group.conversationID }
-        defaults.set(seeded, forKey: seededKey)
+        let seeded = (defaults.stringArray(forKey: SeedState.seededKey) ?? []).filter { $0 != group.conversationID }
+        defaults.set(seeded, forKey: SeedState.seededKey)
         var avatars = donatedAvatars(in: defaults)
         avatars.removeValue(forKey: group.conversationID)
-        defaults.set(avatars, forKey: avatarsKey)
+        defaults.set(avatars, forKey: SeedState.avatarsKey)
         clearLegacyAvatar(group.conversationID, in: defaults)
     }
 
@@ -242,10 +287,7 @@ import UIKit
     public static func deleteAll() {
         pendingPhotos.removeAll()
         INInteraction.deleteAll(completion: nil)
-        LinksConfig.sharedDefaults.removeObject(forKey: seededKey)
-        LinksConfig.sharedDefaults.removeObject(forKey: legacySeededKey)
-        LinksConfig.sharedDefaults.removeObject(forKey: legacyAvatarsKey)
-        LinksConfig.sharedDefaults.removeObject(forKey: avatarsKey)
+        SeedState.clear(in: LinksConfig.sharedDefaults)
     }
 
     static func person(for user: LinkUser, isMe: Bool, photo: INImage? = nil) -> INPerson {
