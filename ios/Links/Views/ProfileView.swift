@@ -148,7 +148,7 @@ struct ProfileSheet: View {
                     } header: {
                         Text("Notify Me")
                     } footer: {
-                        Text("Seen notifications include when someone catches up on all your links. If they see a link and react within a minute, you get one notification for both.")
+                        Text("Seen notifications include catch-up alerts, which arrive separately from reactions. Other seen marks and reactions within a minute go out together.")
                     }
                 }
                 Section("Settings") {
