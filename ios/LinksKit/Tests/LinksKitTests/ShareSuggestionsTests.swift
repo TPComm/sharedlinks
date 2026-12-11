@@ -139,21 +139,4 @@ struct ShareSuggestionsTests {
             donate: { _ in true })
         #expect(donated == .donated(Self.avatar.absoluteString))
     }
-
-    @Test func aSendWithInitialsMakesAPreviouslyDonatedPhotoEligibleForRetry() throws {
-        let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
-        let id = suggestion.conversationID
-        var avatars = [id: Self.avatar.absoluteString]
-        #expect(!suggestion.needsDonation(seeded: [id], avatars: avatars))
-
-        ShareSuggestion.PhotoDonation.unavailable.recordArtwork(afterSend: false, seeded: true) {
-            avatars[id] = $0
-        }
-        #expect(!suggestion.needsDonation(seeded: [id], avatars: avatars))
-
-        ShareSuggestion.PhotoDonation.unavailable.recordArtwork(afterSend: true, seeded: true) {
-            avatars[id] = $0
-        }
-        #expect(suggestion.needsDonation(seeded: [id], avatars: avatars))
-    }
 }

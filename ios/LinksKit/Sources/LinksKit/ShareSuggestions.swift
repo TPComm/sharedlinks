@@ -47,11 +47,6 @@ struct ShareSuggestion: Sendable {
         func shouldDonateInitials(afterSend: Bool, seeded: Bool) -> Bool {
             self == .unavailable && (afterSend || !seeded)
         }
-
-        func recordArtwork(afterSend: Bool, seeded: Bool, record: (String?) -> Void) {
-            if case .donated(let avatar) = self { record(avatar) }
-            else if shouldDonateInitials(afterSend: afterSend, seeded: seeded) { record(nil) }
-        }
     }
 
     @MainActor
@@ -127,11 +122,11 @@ import UIKit
                     }
                 }
             })
-        if result.shouldDonateInitials(afterSend: afterSend, seeded: seeded.contains(id)) {
-            interaction(for: suggestion, me: me, photo: nil).donate(completion: nil)
-        }
-        result.recordArtwork(afterSend: afterSend, seeded: seeded.contains(id)) { avatar in
+        if case .donated(let avatar) = result {
             recordDonation(id, avatar: avatar, in: defaults)
+        } else if result.shouldDonateInitials(afterSend: afterSend, seeded: seeded.contains(id)) {
+            interaction(for: suggestion, me: me, photo: nil).donate(completion: nil)
+            if !seeded.contains(id) { recordDonation(id, avatar: nil, in: defaults) }
         }
     }
 
