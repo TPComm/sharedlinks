@@ -74,4 +74,69 @@ struct ShareSuggestionsTests {
         #expect(changedAvatar.needsDonation(seeded: [id], avatars: previous))
         #expect(noAvatar.needsDonation(seeded: [id], avatars: previous))
     }
+
+    @Test func legacyPhotoURLTriggersRemovalButDoesNotConfirmAnUnchangedPhoto() throws {
+        let removed = try #require(ShareSuggestion(in: state(avatar: nil, groups: [direct]), group: direct))
+        let unchanged = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let id = removed.conversationID
+        let legacy = [id: Self.avatar.absoluteString]
+
+        #expect(removed.needsDonation(seeded: [id], avatars: [:], legacyAvatars: legacy))
+        #expect(unchanged.needsDonation(seeded: [id], avatars: [:], legacyAvatars: legacy))
+        #expect(!removed.needsDonation(seeded: [id], avatars: [:], legacyAvatars: [:]))
+    }
+
+    @Test @MainActor func failedPhotoDownloadLeavesOldDonationAndRetriesTheSameURL() async throws {
+        let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let previous = "https://example.com/photos/old-friend"
+        let unavailable = await suggestion.donatePhoto(
+            seeded: true, previousAvatar: previous, load: { _ in nil }, isCurrent: { true },
+            delete: { _ in Issue.record("Keep the old interaction until the new photo is ready"); return true },
+            donate: { _ in Issue.record("An unavailable image cannot be donated as a photo"); return true })
+        #expect(unavailable == .unavailable)
+        #expect(suggestion.needsDonation(seeded: [suggestion.conversationID], avatars: [suggestion.conversationID: previous]))
+        #expect(unavailable.shouldDonateInitials(afterSend: true, seeded: true))
+        #expect(!unavailable.shouldDonateInitials(afterSend: false, seeded: true))
+
+        let png = try ProfilePhotoTests.png(width: 80, height: 80)
+        var events: [String] = []
+        let retried = await suggestion.donatePhoto(
+            seeded: true, previousAvatar: previous, load: { _ in png }, isCurrent: { true },
+            delete: { id in
+                events.append("delete \(id)")
+                return true
+            },
+            donate: { _ in
+                events.append("donate")
+                return true
+            })
+        #expect(events == ["delete links-group-42", "donate"])
+        #expect(retried == .donated(Self.avatar.absoluteString))
+    }
+
+    @Test @MainActor func failedDeletionOrDonationDoesNotConfirmThePhoto() async throws {
+        let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let png = try ProfilePhotoTests.png(width: 80, height: 80)
+        let deletionFailed = await suggestion.donatePhoto(
+            seeded: true, previousAvatar: nil, load: { _ in png }, isCurrent: { true },
+            delete: { _ in false },
+            donate: { _ in Issue.record("Do not donate before deleting the old interactions"); return true })
+        #expect(deletionFailed == .failed)
+
+        let donationFailed = await suggestion.donatePhoto(
+            seeded: true, previousAvatar: nil, load: { _ in png }, isCurrent: { true },
+            delete: { _ in true }, donate: { _ in false })
+        #expect(donationFailed == .failed)
+        #expect(!donationFailed.shouldDonateInitials(afterSend: true, seeded: true))
+    }
+
+    @Test @MainActor func anotherSendWithTheSamePhotoDoesNotDeleteHistory() async throws {
+        let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let png = try ProfilePhotoTests.png(width: 80, height: 80)
+        let donated = await suggestion.donatePhoto(
+            seeded: true, previousAvatar: Self.avatar.absoluteString, load: { _ in png }, isCurrent: { true },
+            delete: { _ in Issue.record("An unchanged photo should not delete the chat's history"); return true },
+            donate: { _ in true })
+        #expect(donated == .donated(Self.avatar.absoluteString))
+    }
 }
