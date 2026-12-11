@@ -75,57 +75,85 @@ struct ShareSuggestionsTests {
         #expect(noAvatar.needsDonation(seeded: [id], avatars: previous))
     }
 
-    @Test func aFailedPhotoFetchCanRetryTheSameURL() async throws {
-        let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
-        let id = suggestion.conversationID
-        let failed = await suggestion.photo { _ in nil }
-        #expect(failed == nil)
-
-        var avatars: [String: String] = [:]
-        avatars[id] = suggestion.seededAvatar(after: failed)
-        guard suggestion.needsDonation(seeded: [id], avatars: avatars) else {
-            Issue.record("The failed fetch suppressed a retry for the same URL")
-            return
-        }
-        let png = try ProfilePhotoTests.png(width: 512, height: 320)
-        let photo = await suggestion.photo { url in
-            #expect(url == Self.avatar)
-            return png
-        }
-        _ = try #require(photo)
-        avatars[id] = suggestion.seededAvatar(after: photo)
-        #expect(avatars[id] == Self.avatar.absoluteString)
-        #expect(!suggestion.needsDonation(seeded: [id], avatars: avatars))
-    }
-
-    @Test func oldAvatarMarkersTriggerRefreshEvenIfThePhotoWasRemoved() throws {
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+    @Test func legacyPhotoURLTriggersRemovalButDoesNotConfirmAnUnchangedPhoto() throws {
         let removed = try #require(ShareSuggestion(in: state(avatar: nil, groups: [direct]), group: direct))
         let unchanged = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
         let id = removed.conversationID
-        defaults.set([id: Self.avatar.absoluteString], forKey: ShareSuggestionAvatars.legacyKey)
+        let legacy = [id: Self.avatar.absoluteString]
 
-        let migrated = ShareSuggestionAvatars.load(from: defaults)
-        #expect(removed.needsDonation(seeded: [id], avatars: migrated))
-        #expect(unchanged.needsDonation(seeded: [id], avatars: migrated))
-        #expect(defaults.object(forKey: ShareSuggestionAvatars.legacyKey) == nil)
-        #expect(ShareSuggestionAvatars.load(from: defaults) == migrated)
+        #expect(removed.needsDonation(seeded: [id], avatars: [:], legacyAvatars: legacy))
+        #expect(unchanged.needsDonation(seeded: [id], avatars: [:], legacyAvatars: legacy))
+        #expect(!removed.needsDonation(seeded: [id], avatars: [:], legacyAvatars: [:]))
     }
 
-    @Test func aSendWithInitialsMakesAPreviouslyDonatedPhotoEligibleForRetry() async throws {
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+    @Test @MainActor func failedPhotoDownloadLeavesOldDonationAndRetriesTheSameURL() async throws {
         let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
-        let seeded: Set<String> = [suggestion.conversationID]
-        let png = try ProfilePhotoTests.png(width: 512, height: 320)
-        let photo = try #require(await suggestion.photo { _ in png })
-        ShareSuggestionAvatars.record(suggestion, photo: photo, in: defaults)
-        #expect(!suggestion.needsDonation(seeded: seeded, avatars: ShareSuggestionAvatars.load(from: defaults)))
+        let previous = "https://example.com/photos/old-friend"
+        let unavailable = await suggestion.donatePhoto(
+            seeded: true, previousAvatar: previous, load: { _ in nil }, isCurrent: { true },
+            delete: { _ in Issue.record("Keep the old interaction until the new photo is ready"); return true },
+            donate: { _ in Issue.record("An unavailable image cannot be donated as a photo"); return true })
+        #expect(unavailable == .unavailable)
+        #expect(suggestion.needsDonation(seeded: [suggestion.conversationID], avatars: [suggestion.conversationID: previous]))
+        #expect(unavailable.shouldDonateInitials(afterSend: true, seeded: true))
+        #expect(!unavailable.shouldDonateInitials(afterSend: false, seeded: true))
 
-        ShareSuggestionAvatars.record(suggestion, photo: nil, in: defaults)
-        #expect(suggestion.needsDonation(seeded: seeded, avatars: ShareSuggestionAvatars.load(from: defaults)))
+        let png = try ProfilePhotoTests.png(width: 80, height: 80)
+        var events: [String] = []
+        let retried = await suggestion.donatePhoto(
+            seeded: true, previousAvatar: previous, load: { _ in png }, isCurrent: { true },
+            delete: { id in
+                events.append("delete \(id)")
+                return true
+            },
+            donate: { _ in
+                events.append("donate")
+                return true
+            })
+        #expect(events == ["delete links-group-42", "donate"])
+        #expect(retried == .donated(Self.avatar.absoluteString))
+    }
+
+    @Test @MainActor func failedDeletionOrDonationDoesNotConfirmThePhoto() async throws {
+        let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let png = try ProfilePhotoTests.png(width: 80, height: 80)
+        let deletionFailed = await suggestion.donatePhoto(
+            seeded: true, previousAvatar: nil, load: { _ in png }, isCurrent: { true },
+            delete: { _ in false },
+            donate: { _ in Issue.record("Do not donate before deleting the old interactions"); return true })
+        #expect(deletionFailed == .failed)
+
+        let donationFailed = await suggestion.donatePhoto(
+            seeded: true, previousAvatar: nil, load: { _ in png }, isCurrent: { true },
+            delete: { _ in true }, donate: { _ in false })
+        #expect(donationFailed == .failed)
+        #expect(!donationFailed.shouldDonateInitials(afterSend: true, seeded: true))
+    }
+
+    @Test @MainActor func anotherSendWithTheSamePhotoDoesNotDeleteHistory() async throws {
+        let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let png = try ProfilePhotoTests.png(width: 80, height: 80)
+        let donated = await suggestion.donatePhoto(
+            seeded: true, previousAvatar: Self.avatar.absoluteString, load: { _ in png }, isCurrent: { true },
+            delete: { _ in Issue.record("An unchanged photo should not delete the chat's history"); return true },
+            donate: { _ in true })
+        #expect(donated == .donated(Self.avatar.absoluteString))
+    }
+
+    @Test func aSendWithInitialsMakesAPreviouslyDonatedPhotoEligibleForRetry() throws {
+        let suggestion = try #require(ShareSuggestion(in: state(avatar: Self.avatar, groups: [direct]), group: direct))
+        let id = suggestion.conversationID
+        var avatars = [id: Self.avatar.absoluteString]
+        #expect(!suggestion.needsDonation(seeded: [id], avatars: avatars))
+
+        ShareSuggestion.PhotoDonation.unavailable.recordArtwork(afterSend: false, seeded: true) {
+            avatars[id] = $0
+        }
+        #expect(!suggestion.needsDonation(seeded: [id], avatars: avatars))
+
+        ShareSuggestion.PhotoDonation.unavailable.recordArtwork(afterSend: true, seeded: true) {
+            avatars[id] = $0
+        }
+        #expect(suggestion.needsDonation(seeded: [id], avatars: avatars))
     }
 }

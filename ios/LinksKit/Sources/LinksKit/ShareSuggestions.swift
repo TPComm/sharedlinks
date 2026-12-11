@@ -30,39 +30,43 @@ struct ShareSuggestion: Sendable {
 
     var avatarURL: URL? { groupName == nil ? recipients.first?.avatar : nil }
 
-    func needsDonation(seeded: Set<String>, avatars: [String: String]) -> Bool {
-        !seeded.contains(conversationID) || avatars[conversationID] != avatarURL?.absoluteString
+    func needsDonation(seeded: Set<String>, avatars: [String: String], legacyAvatars: [String: String] = [:]) -> Bool {
+        let avatar = avatarURL?.absoluteString
+        return !seeded.contains(conversationID) || avatars[conversationID] != avatar
+            || (avatar == nil && legacyAvatars[conversationID] != nil)
     }
-
-    func seededAvatar(after photo: Data?) -> String? { photo == nil ? nil : avatarURL?.absoluteString }
 
     func photo(load: @Sendable (URL) async -> Data?) async -> Data? {
         guard let url = avatarURL, let data = await load(url) else { return nil }
         return ProfilePhoto.jpeg(from: data, side: 240)
     }
-}
 
-enum ShareSuggestionAvatars {
-    static let key = "links.shareSuggestions.donatedAvatars"
-    static let legacyKey = "links.shareSuggestions.seededAvatars"
+    enum PhotoDonation: Equatable {
+        case unavailable, failed, donated(String)
 
-    static func load(from defaults: UserDefaults) -> [String: String] {
-        var avatars = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
-        if let legacy = defaults.dictionary(forKey: legacyKey) {
-            // The old URL meant a fetch was attempted, not that its photo was donated.
-            for id in legacy.keys where avatars[id] == nil { avatars[id] = "" }
-            defaults.set(avatars, forKey: key)
-            defaults.removeObject(forKey: legacyKey)
+        func shouldDonateInitials(afterSend: Bool, seeded: Bool) -> Bool {
+            self == .unavailable && (afterSend || !seeded)
         }
-        return avatars
+
+        func recordArtwork(afterSend: Bool, seeded: Bool, record: (String?) -> Void) {
+            if case .donated(let avatar) = self { record(avatar) }
+            else if shouldDonateInitials(afterSend: afterSend, seeded: seeded) { record(nil) }
+        }
     }
 
-    static func record(_ suggestion: ShareSuggestion, photo: Data?, in defaults: UserDefaults) {
-        var avatars = load(from: defaults)
-        let avatar = suggestion.seededAvatar(after: photo)
-        guard avatars[suggestion.conversationID] != avatar else { return }
-        avatars[suggestion.conversationID] = avatar
-        defaults.set(avatars, forKey: key)
+    @MainActor
+    func donatePhoto(seeded: Bool, previousAvatar: String?, load: @Sendable (URL) async -> Data?,
+                     isCurrent: @MainActor () -> Bool, delete: @MainActor (String) async -> Bool,
+                     donate: @MainActor (Data) async -> Bool) async -> PhotoDonation {
+        guard let avatar = avatarURL?.absoluteString else { return .unavailable }
+        let photo = await self.photo(load: load)
+        guard isCurrent() else { return .failed }
+        guard let photo else { return .unavailable }
+        if seeded, previousAvatar != avatar {
+            guard await delete(conversationID), isCurrent() else { return .failed }
+        }
+        guard await donate(photo), isCurrent() else { return .failed }
+        return .donated(avatar)
     }
 }
 
@@ -84,27 +88,57 @@ import UIKit
         let group = state.group(groupID) ?? state.preferredGroup
         guard let suggestion = ShareSuggestion(in: state, group: group),
               let session = SessionStore.token else { return }
-        guard let photo = await currentPhoto(for: suggestion, session: session, limitPhotoWait: limitPhotoWait) else { return }
-        submit(suggestion, me: state.meUser, photo: photo.data)
-        ShareSuggestionAvatars.record(suggestion, photo: photo.data, in: LinksConfig.sharedDefaults)
+        if suggestion.avatarURL == nil {
+            interaction(for: suggestion, me: state.meUser, photo: nil).donate(completion: nil)
+        } else {
+            await donatePhoto(suggestion, me: state.meUser, session: session, afterSend: true, limitPhotoWait: limitPhotoWait)
+        }
     }
 
-    private struct CurrentPhoto {
-        var data: Data?
+    private static func donatePhoto(_ suggestion: ShareSuggestion, me: LinkUser?, session: String,
+                                    afterSend: Bool = false, limitPhotoWait: Bool = false) async {
+        let id = suggestion.conversationID
+        guard SessionStore.token == session, pendingPhotos[id] == nil else { return }
+        let defaults = LinksConfig.sharedDefaults
+        let seeded = seededChats(in: defaults)
+        let avatars = donatedAvatars(in: defaults)
+        guard afterSend || suggestion.needsDonation(seeded: seeded, avatars: avatars) else { return }
+        let attempt = UUID()
+        pendingPhotos[id] = attempt
+        defer { if pendingPhotos[id] == attempt { pendingPhotos[id] = nil } }
+
+        let result = await suggestion.donatePhoto(
+            seeded: seeded.contains(id), previousAvatar: avatars[id],
+            load: { await Self.fetchPhoto($0, limitPhotoWait: limitPhotoWait) },
+            isCurrent: {
+                guard pendingPhotos[id] == attempt, SessionStore.token == session,
+                      let current = InboxSnapshot.load() else { return false }
+                let group = current.group(conversationID: id)
+                guard group != nil || (current.groups.isEmpty && id == conversationID),
+                      let updated = ShareSuggestion(in: current, group: group) else { return false }
+                return updated.avatarURL == suggestion.avatarURL
+                    && updated.recipients.first?.id == suggestion.recipients.first?.id
+            },
+            delete: deletePriorDonations,
+            donate: { photo in
+                await withCheckedContinuation { continuation in
+                    interaction(for: suggestion, me: me, photo: photo).donate { error in
+                        continuation.resume(returning: error == nil)
+                    }
+                }
+            })
+        if result.shouldDonateInitials(afterSend: afterSend, seeded: seeded.contains(id)) {
+            interaction(for: suggestion, me: me, photo: nil).donate(completion: nil)
+        }
+        result.recordArtwork(afterSend: afterSend, seeded: seeded.contains(id)) { avatar in
+            recordDonation(id, avatar: avatar, in: defaults)
+        }
     }
 
-    private static func currentPhoto(for suggestion: ShareSuggestion, session: String, limitPhotoWait: Bool = false) async -> CurrentPhoto? {
-        guard SessionStore.token == session else { return nil }
-        guard let avatarURL = suggestion.avatarURL else { return CurrentPhoto() }
-        let photo = await suggestion.photo { await Self.fetchPhoto($0, limitPhotoWait: limitPhotoWait) }
-        // The chat, account or photo may have changed while the download was in flight.
-        guard SessionStore.token == session, let current = InboxSnapshot.load() else { return nil }
-        let group = current.group(conversationID: suggestion.conversationID)
-        guard group != nil || (current.groups.isEmpty && suggestion.conversationID == conversationID),
-              let updated = ShareSuggestion(in: current, group: group),
-              updated.avatarURL == avatarURL,
-              updated.recipients.first?.id == suggestion.recipients.first?.id else { return nil }
-        return CurrentPhoto(data: photo)
+    private static func deletePriorDonations(_ id: String) async -> Bool {
+        await withCheckedContinuation { continuation in
+            INInteraction.delete(with: id) { error in continuation.resume(returning: error == nil) }
+        }
     }
 
     private nonisolated static let briefPhotoSession: URLSession = {
@@ -123,7 +157,7 @@ import UIKit
         return data
     }
 
-    private static func submit(_ suggestion: ShareSuggestion, me: LinkUser?, photo: Data?) {
+    private static func interaction(for suggestion: ShareSuggestion, me: LinkUser?, photo: Data?) -> INInteraction {
         let groupName = suggestion.groupName.map { INSpeakableString(spokenPhrase: $0) }
         let image = photo.map { INImage(imageData: $0) }
         let intent = INSendMessageIntent(
@@ -137,79 +171,94 @@ import UIKit
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = .outgoing
         interaction.groupIdentifier = suggestion.conversationID
-        interaction.donate(completion: nil)
+        return interaction
     }
 
     static let seededKey = "links.shareSuggestions.seededChats"
     static let legacySeededKey = "links.shareSuggestions.seeded"
+    static let legacyAvatarsKey = "links.shareSuggestions.seededAvatars"
+    static let avatarsKey = "links.shareSuggestions.donatedAvatars"
     private static var pendingPhotos: [String: UUID] = [:]
+
+    private static func seededChats(in defaults: UserDefaults) -> Set<String> {
+        var seeded = Set(defaults.stringArray(forKey: seededKey) ?? [])
+        if defaults.bool(forKey: legacySeededKey) { seeded.insert(conversationID) }
+        return seeded
+    }
+
+    private static func donatedAvatars(in defaults: UserDefaults) -> [String: String] {
+        defaults.dictionary(forKey: avatarsKey) as? [String: String] ?? [:]
+    }
+
+    private static func legacyAvatars(in defaults: UserDefaults) -> [String: String] {
+        defaults.dictionary(forKey: legacyAvatarsKey) as? [String: String] ?? [:]
+    }
+
+    private static func clearLegacyAvatar(_ id: String, in defaults: UserDefaults) {
+        var avatars = legacyAvatars(in: defaults)
+        guard avatars.removeValue(forKey: id) != nil else { return }
+        if avatars.isEmpty {
+            defaults.removeObject(forKey: legacyAvatarsKey)
+        } else {
+            defaults.set(avatars, forKey: legacyAvatarsKey)
+        }
+    }
+
+    private static func recordDonation(_ id: String, avatar: String?, in defaults: UserDefaults) {
+        var seeded = seededChats(in: defaults)
+        var avatars = donatedAvatars(in: defaults)
+        seeded.insert(id)
+        avatars[id] = avatar
+        defaults.set(seeded.sorted(), forKey: seededKey)
+        defaults.set(avatars, forKey: avatarsKey)
+        clearLegacyAvatar(id, in: defaults)
+    }
 
     /// Starts suggesting chats before the first send, and updates individual suggestions
     /// when the recipient adds, replaces, or removes their photo.
     public static func seedIfNeeded(in state: InboxState) {
         guard let session = SessionStore.token else { return }
         let defaults = LinksConfig.sharedDefaults
-        var seeded = Set(defaults.stringArray(forKey: seededKey) ?? [])
-        if defaults.bool(forKey: legacySeededKey) { seeded.insert(conversationID) }
-        var avatars = ShareSuggestionAvatars.load(from: defaults)
+        // Older builds recorded attempted URLs. They can signal a removal, but not a successful donation.
+        let legacy = legacyAvatars(in: defaults)
+        let seeded = seededChats(in: defaults)
+        let avatars = donatedAvatars(in: defaults)
         let chats: [LinkGroup?] = state.groups.isEmpty ? [nil] : state.groups
-        var changed = false
         for group in chats {
             guard let suggestion = ShareSuggestion(in: state, group: group),
-                  suggestion.needsDonation(seeded: seeded, avatars: avatars) else { continue }
-            let id = suggestion.conversationID
+                  pendingPhotos[suggestion.conversationID] == nil,
+                  suggestion.needsDonation(seeded: seeded, avatars: avatars, legacyAvatars: legacy) else { continue }
             if suggestion.avatarURL == nil {
-                seeded.insert(id)
-                avatars.removeValue(forKey: id)
-                changed = true
-                submit(suggestion, me: state.meUser, photo: nil)
-            } else if pendingPhotos[id] == nil {
-                let firstSeed = !seeded.contains(id)
-                let pending = UUID()
-                pendingPhotos[id] = pending
+                interaction(for: suggestion, me: state.meUser, photo: nil).donate(completion: nil)
+                recordDonation(suggestion.conversationID, avatar: nil, in: defaults)
+            } else {
                 let me = state.meUser
-                Task {
-                    let photo = await currentPhoto(for: suggestion, session: session)
-                    guard pendingPhotos[id] == pending else { return }
-                    pendingPhotos.removeValue(forKey: id)
-                    guard let photo else { return }
-                    guard firstSeed || photo.data != nil else { return }
-                    submit(suggestion, me: me, photo: photo.data)
-                    if firstSeed {
-                        var seeded = Set(defaults.stringArray(forKey: seededKey) ?? [])
-                        seeded.insert(id)
-                        defaults.set(seeded.sorted(), forKey: seededKey)
-                    }
-                    ShareSuggestionAvatars.record(suggestion, photo: photo.data, in: defaults)
-                }
+                Task { await donatePhoto(suggestion, me: me, session: session) }
             }
-        }
-        if changed {
-            defaults.set(seeded.sorted(), forKey: seededKey)
-            defaults.set(avatars, forKey: ShareSuggestionAvatars.key)
         }
     }
 
     /// Forget a chat I've left, so the share sheet stops offering it.
     public static func forget(_ group: LinkGroup) {
+        pendingPhotos[group.conversationID] = nil
         INInteraction.delete(with: group.conversationID, completion: nil)
-        pendingPhotos.removeValue(forKey: group.conversationID)
         let defaults = LinksConfig.sharedDefaults
         let seeded = (defaults.stringArray(forKey: seededKey) ?? []).filter { $0 != group.conversationID }
         defaults.set(seeded, forKey: seededKey)
-        var avatars = ShareSuggestionAvatars.load(from: defaults)
+        var avatars = donatedAvatars(in: defaults)
         avatars.removeValue(forKey: group.conversationID)
-        defaults.set(avatars, forKey: ShareSuggestionAvatars.key)
+        defaults.set(avatars, forKey: avatarsKey)
+        clearLegacyAvatar(group.conversationID, in: defaults)
     }
 
     /// Forget donations, e.g. on sign-out.
     public static func deleteAll() {
-        INInteraction.deleteAll(completion: nil)
         pendingPhotos.removeAll()
+        INInteraction.deleteAll(completion: nil)
         LinksConfig.sharedDefaults.removeObject(forKey: seededKey)
         LinksConfig.sharedDefaults.removeObject(forKey: legacySeededKey)
-        LinksConfig.sharedDefaults.removeObject(forKey: ShareSuggestionAvatars.key)
-        LinksConfig.sharedDefaults.removeObject(forKey: ShareSuggestionAvatars.legacyKey)
+        LinksConfig.sharedDefaults.removeObject(forKey: legacyAvatarsKey)
+        LinksConfig.sharedDefaults.removeObject(forKey: avatarsKey)
     }
 
     static func person(for user: LinkUser, isMe: Bool, photo: INImage? = nil) -> INPerson {
