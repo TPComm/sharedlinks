@@ -210,8 +210,14 @@ struct ShareSuggestionsTests {
         @MainActor func sync(deleteSucceeds: Bool) async {
             await seedState.seedAfterCleanup(in: defaults, delete: {
                 deleteAttempts += 1
+                await seedState.seedAfterCleanup(in: defaults, delete: {
+                    Issue.record("Do not start another deletion while one is in flight")
+                    return false
+                }, seed: { _ in
+                    Issue.record("Do not seed while deletion is in flight")
+                })
                 return deleteSucceeds
-            }, seed: {
+            }, seed: { _ in
                 let seeded = Set(defaults.stringArray(forKey: SeedState.seededKey) ?? [])
                 if suggestion.needsDonation(seeded: seeded, avatars: [:]) {
                     donations.append(suggestion.conversationID)

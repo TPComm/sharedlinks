@@ -74,8 +74,12 @@ final class ShareSuggestionSeedState {
     static let cleanupKey = "links.shareSuggestions.legacyCleanup.v1"
     private var cleaningUp = false
 
+    private func canCleanUp(in defaults: UserDefaults) -> Bool {
+        !cleaningUp && !defaults.bool(forKey: Self.cleanupKey)
+    }
+
     func cleanUpIfNeeded(in defaults: UserDefaults, delete: @MainActor () async -> Bool) async -> Bool {
-        guard !defaults.bool(forKey: Self.cleanupKey), !cleaningUp else { return false }
+        guard canCleanUp(in: defaults) else { return false }
         cleaningUp = true
         defer { cleaningUp = false }
         guard await delete() else { return false }
@@ -84,9 +88,11 @@ final class ShareSuggestionSeedState {
         return true
     }
 
-    func seedAfterCleanup(in defaults: UserDefaults, delete: @MainActor () async -> Bool, seed: @MainActor () -> Void) async {
-        guard await cleanUpIfNeeded(in: defaults, delete: delete) else { return }
-        seed()
+    func seedAfterCleanup(in defaults: UserDefaults, delete: @MainActor () async -> Bool,
+                          seed: @MainActor (_ cleaned: Bool) -> Void) async {
+        guard canCleanUp(in: defaults) else { return }
+        let cleaned = await cleanUpIfNeeded(in: defaults, delete: delete)
+        seed(cleaned)
     }
 
     static func clear(in defaults: UserDefaults) {
@@ -254,8 +260,8 @@ import UIKit
                 await withCheckedContinuation { continuation in
                     INInteraction.deleteAll { error in continuation.resume(returning: error == nil) }
                 }
-            }, seed: {
-                pendingPhotos.removeAll()
+            }, seed: { cleaned in
+                if cleaned { pendingPhotos.removeAll() }
                 guard let currentSession = SessionStore.token,
                       let current = InboxSnapshot.load() ?? (currentSession == session ? state : nil) else { return }
                 seed(in: current, session: currentSession, defaults: defaults)
