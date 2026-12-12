@@ -194,4 +194,45 @@ struct ShareSuggestionsTests {
         }
         #expect(!repeated)
     }
+
+    @Test @MainActor func failedLegacyCleanupStillSeedsNewChatsAndRetriesOnNextSync() async throws {
+        typealias SeedState = ShareSuggestionSeedState
+        let suite = "ShareSuggestionsTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let seedState = SeedState()
+        let newChat = LinkGroup(id: 43, name: "Movie night", members: ["me", "friend", "other"])
+        let suggestion = try #require(ShareSuggestion(in: state(avatar: nil, groups: [direct, newChat]), group: newChat))
+        defaults.set([direct.conversationID], forKey: SeedState.seededKey)
+        var deleteAttempts = 0
+        var donations: [String] = []
+
+        @MainActor func sync(deleteSucceeds: Bool) async {
+            await seedState.seedAfterCleanup(in: defaults, delete: {
+                deleteAttempts += 1
+                await seedState.seedAfterCleanup(in: defaults, delete: {
+                    Issue.record("Do not start another deletion while one is in flight")
+                    return false
+                }, seed: { _ in
+                    Issue.record("Do not seed while deletion is in flight")
+                })
+                return deleteSucceeds
+            }, seed: { _ in
+                let seeded = Set(defaults.stringArray(forKey: SeedState.seededKey) ?? [])
+                if suggestion.needsDonation(seeded: seeded, avatars: [:]) {
+                    donations.append(suggestion.conversationID)
+                    defaults.set(seeded.union([suggestion.conversationID]).sorted(), forKey: SeedState.seededKey)
+                }
+            })
+        }
+
+        await sync(deleteSucceeds: false)
+        #expect(donations == [newChat.conversationID])
+        #expect(!defaults.bool(forKey: SeedState.cleanupKey))
+        #expect(deleteAttempts == 1)
+
+        await sync(deleteSucceeds: true)
+        #expect(deleteAttempts == 2)
+        #expect(defaults.bool(forKey: SeedState.cleanupKey))
+    }
 }
