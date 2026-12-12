@@ -139,4 +139,59 @@ struct ShareSuggestionsTests {
             donate: { _ in true })
         #expect(donated == .donated(Self.avatar.absoluteString))
     }
+
+    @Test @MainActor func legacyCleanupRetriesDeletionAndClearsSeedRecordsOnlyOnSuccess() async throws {
+        typealias SeedState = ShareSuggestionSeedState
+        let suite = "ShareSuggestionsTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let seedState = SeedState()
+        let group = LinkGroup(id: 43, name: "Movie night", members: ["me", "friend", "other"])
+        let inbox = state(avatar: Self.avatar, groups: [direct, group])
+        let suggestions = try inbox.groups.map { chat in
+            try #require(ShareSuggestion(in: inbox, group: chat))
+        }
+        let seeded = suggestions.map(\.conversationID)
+        let avatars = [direct.conversationID: Self.avatar.absoluteString]
+        defaults.set(seeded, forKey: SeedState.seededKey)
+        defaults.set(true, forKey: SeedState.legacySeededKey)
+        defaults.set(avatars, forKey: SeedState.legacyAvatarsKey)
+        defaults.set(avatars, forKey: SeedState.avatarsKey)
+
+        let failed = await seedState.cleanUpIfNeeded(in: defaults) { false }
+        #expect(!failed)
+        #expect(!defaults.bool(forKey: SeedState.cleanupKey))
+        #expect(defaults.stringArray(forKey: SeedState.seededKey) == seeded)
+        #expect(defaults.bool(forKey: SeedState.legacySeededKey))
+        #expect(defaults.dictionary(forKey: SeedState.legacyAvatarsKey) as? [String: String] == avatars)
+        #expect(defaults.dictionary(forKey: SeedState.avatarsKey) as? [String: String] == avatars)
+
+        let cleaned = await seedState.cleanUpIfNeeded(in: defaults) {
+            #expect(!defaults.bool(forKey: SeedState.cleanupKey))
+            let overlapping = await seedState.cleanUpIfNeeded(in: defaults) {
+                Issue.record("Do not start another deletion while one is in flight")
+                return true
+            }
+            #expect(!overlapping)
+            return true
+        }
+        #expect(cleaned)
+        #expect(defaults.bool(forKey: SeedState.cleanupKey))
+        #expect(defaults.object(forKey: SeedState.legacySeededKey) == nil)
+        #expect(defaults.object(forKey: SeedState.legacyAvatarsKey) == nil)
+        #expect(defaults.object(forKey: SeedState.seededKey) == nil)
+        #expect(defaults.object(forKey: SeedState.avatarsKey) == nil)
+        for suggestion in suggestions {
+            #expect(!suggestion.needsDonation(seeded: Set(seeded), avatars: avatars))
+            #expect(suggestion.needsDonation(
+                seeded: Set(defaults.stringArray(forKey: SeedState.seededKey) ?? []),
+                avatars: defaults.dictionary(forKey: SeedState.avatarsKey) as? [String: String] ?? [:]))
+        }
+
+        let repeated = await SeedState().cleanUpIfNeeded(in: defaults) {
+            Issue.record("Do not delete interactions again after a successful cleanup")
+            return true
+        }
+        #expect(!repeated)
+    }
 }
