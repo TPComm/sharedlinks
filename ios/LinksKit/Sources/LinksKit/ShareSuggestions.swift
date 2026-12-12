@@ -84,6 +84,11 @@ final class ShareSuggestionSeedState {
         return true
     }
 
+    func seedAfterCleanup(in defaults: UserDefaults, delete: @MainActor () async -> Bool, seed: @MainActor () -> Void) async {
+        guard await cleanUpIfNeeded(in: defaults, delete: delete) else { return }
+        seed()
+    }
+
     static func clear(in defaults: UserDefaults) {
         for key in [seededKey, legacySeededKey, legacyAvatarsKey, avatarsKey] {
             defaults.removeObject(forKey: key)
@@ -245,16 +250,16 @@ import UIKit
         Task {
             guard SessionStore.token == session else { return }
             // Donations from before per-chat suggestions have no group identifier.
-            let cleaned = await seedState.cleanUpIfNeeded(in: defaults) {
+            await seedState.seedAfterCleanup(in: defaults, delete: {
                 await withCheckedContinuation { continuation in
                     INInteraction.deleteAll { error in continuation.resume(returning: error == nil) }
                 }
-            }
-            guard cleaned else { return }
-            pendingPhotos.removeAll()
-            guard let currentSession = SessionStore.token,
-                  let current = InboxSnapshot.load() ?? (currentSession == session ? state : nil) else { return }
-            seed(in: current, session: currentSession, defaults: defaults)
+            }, seed: {
+                pendingPhotos.removeAll()
+                guard let currentSession = SessionStore.token,
+                      let current = InboxSnapshot.load() ?? (currentSession == session ? state : nil) else { return }
+                seed(in: current, session: currentSession, defaults: defaults)
+            })
         }
     }
 
