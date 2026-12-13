@@ -12,7 +12,7 @@ public struct QueuePresentation {
         }
     }
 
-    public enum Source: Hashable {
+    public enum Source: Hashable, Sendable {
         case platform(Platform)
         case site(String)
 

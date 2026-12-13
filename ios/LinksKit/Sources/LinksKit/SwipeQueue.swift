@@ -1,19 +1,20 @@
 import Foundation
 
-/// Swipe Through: the Queue as it was when opened, oldest first, one card each, then an end card.
+/// Swipe Through: matching Queue links as they were when opened, oldest first, then an end card.
 /// It's a snapshot so cards stay put as they're marked seen.
 public struct SwipeQueue: Sendable, Hashable, Identifiable {
     public let linkIDs: [Int]
+    public let source: QueuePresentation.Source?
     public var id: [Int] { linkIDs }
 
     public init(linkIDs: [Int]) {
         self.linkIDs = linkIDs
+        source = nil
     }
 
-    public init(_ inbox: InboxState, in groupID: Int? = nil) {
-        linkIDs = inbox.links(for: .toWatch, in: groupID).sorted {
-            $0.addedAt == $1.addedAt ? $0.id < $1.id : $0.addedAt < $1.addedAt
-        }.map(\.id)
+    public init(_ inbox: InboxState, in groupID: Int? = nil, source: QueuePresentation.Source? = nil) {
+        self.source = source
+        linkIDs = QueuePresentation(inbox, in: groupID, order: .oldestFirst, source: source).links.map(\.id)
     }
 
     /// The links plus the end card.

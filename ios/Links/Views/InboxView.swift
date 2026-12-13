@@ -74,14 +74,20 @@ struct InboxView: View {
 
 struct LinkListScreen: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("queueSortOrder") private var queueOrder = QueuePresentation.Order.newestFirst
+    @State private var queueSource: QueuePresentation.Source?
     let filter: InboxFilter
     var query: String = ""
     var search = false
 
     var body: some View {
         let tab = search ? .search : InboxTab(filter)
+        let queue = tab == .toWatch
+            ? QueuePresentation(model.inbox, in: model.chat, order: queueOrder, source: queueSource)
+            : nil
         NavigationStack(path: Binding(get: { model.paths[tab] ?? [] }, set: { model.paths[tab] = $0 })) {
-            LinkList(filter: filter, query: query, tab: tab)
+            LinkList(filter: filter, query: query, tab: tab, queue: queue,
+                     queueOrder: $queueOrder, queueSource: $queueSource)
                 .navigationTitle(search ? InboxFilter.all.title : filter.title)
                 .navigationDestination(for: Int.self) { LinkDetailView(linkID: $0) }
                 .toolbar {
@@ -89,10 +95,10 @@ struct LinkListScreen: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         ActivityButton()
                     }
-                    if filter == .toWatch, !model.inbox.links(for: .toWatch, in: model.chat).isEmpty {
+                    if let queue, !queue.links.isEmpty {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
-                                model.swipeQueue = SwipeQueue(model.inbox, in: model.chat)
+                                model.swipeQueue = SwipeQueue(model.inbox, in: model.chat, source: queueSource)
                             } label: {
                                 Label("Swipe Through", systemImage: "rectangle.stack")
                             }
@@ -142,12 +148,13 @@ private struct ActivityButton: View {
 
 struct LinkList: View {
     @Environment(AppModel.self) private var model
-    @AppStorage("queueSortOrder") private var queueOrder = QueuePresentation.Order.newestFirst
-    @State private var queueSource: QueuePresentation.Source?
     @State private var inviting = false
     let filter: InboxFilter
     let query: String
     let tab: InboxTab
+    let queue: QueuePresentation?
+    @Binding var queueOrder: QueuePresentation.Order
+    @Binding var queueSource: QueuePresentation.Source?
 
     private var chat: Int? { tab == .favorites ? nil : model.chat }
 
@@ -163,9 +170,6 @@ struct LinkList: View {
     }
 
     private func list(on date: Date) -> some View {
-        let queue = tab == .toWatch
-            ? QueuePresentation(model.inbox, in: chat, order: queueOrder, source: queueSource)
-            : nil
         let links = queue?.links ?? model.inbox.links(for: filter, in: chat, matching: query)
         return List {
             if filter == .watched && query.isEmpty,

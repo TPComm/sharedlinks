@@ -61,6 +61,21 @@ final class LinksUITests: XCTestCase {
         XCTAssertLessThan(olderRow.frame.minY, newerRow.frame.minY, "Sort order should survive relaunch")
         options.tap()
         app.buttons["Newest First"].tap()
+
+        options.tap()
+        app.buttons["YouTube"].tap()
+        app.buttons["swipeQueue.open"].tap()
+        XCTAssert(app.descendants(matching: .any)["swipeQueue.card.\(youtube.id)"].waitForExistence(timeout: 10))
+        app.scrollViews["swipeQueue"].swipeUp()
+        let done = app.buttons["swipeQueue.done"]
+        XCTAssert(done.waitForExistence(timeout: 10), "Swipe Through included another source")
+        XCTAssert(app.staticTexts["Done With This Source"].exists)
+        done.tap()
+        XCTAssert(app.buttons["Show All Sources"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["swipeQueue.open"].exists)
+        app.buttons["Show All Sources"].tap()
+        XCTAssert(olderRow.waitForExistence(timeout: 5))
+        XCTAssert(newerRow.exists)
     }
 
     func testWrappedShowsTopSenderAndShare() throws {
