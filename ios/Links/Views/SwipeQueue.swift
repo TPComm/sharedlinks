@@ -152,7 +152,7 @@ private struct SwipeQueueCard: View {
     }
 
     private var about: some View {
-        let chat = inbox.hasChats ? inbox.group(link.groupID).map { " in \(inbox.title(of: $0))" } : nil
+        let chat = inbox.attributionChatTitle(for: link).map { " in \($0)" }
         return HStack(alignment: .top, spacing: 10) {
             AvatarView(user: inbox.user(link.addedBy), size: 32)
             VStack(alignment: .leading, spacing: 6) {

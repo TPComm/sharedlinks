@@ -107,6 +107,25 @@ struct GroupsTests {
         #expect(state.title(of: LinkGroup(id: 9, name: "  ", members: ["user_ME", "user_SAM"])) == "Sam Lee")
     }
 
+    @Test func senderAttributionNamesGroupsButNotDirectChats() throws {
+        let direct = LinkGroup(id: 4, isDirect: true, members: ["user_ME", "user_SAM"])
+        var inbox = state.updating(direct)
+        var link = try #require(inbox.links.first { $0.id == 5 })
+
+        #expect(inbox.attributionChatTitle(for: link) == "Film club")
+        link.groupID = direct.id
+        #expect(inbox.title(of: direct) == inbox.name(of: link.addedBy))
+        #expect(inbox.attributionChatTitle(for: link) == nil)
+
+        let group = LinkGroup(id: 5, name: "Sam Lee", members: ["user_ME", "user_SAM", "user_ALEX"])
+        inbox = inbox.updating(group)
+        link.groupID = group.id
+        #expect(inbox.attributionChatTitle(for: link) == "Sam Lee")
+
+        inbox.groups = [group]
+        #expect(inbox.attributionChatTitle(for: link) == nil)
+    }
+
     @Test func distinguishesGroupAndDirectDestinationsWithTheSameName() throws {
         let direct = LinkGroup(id: 4, isDirect: true, members: ["user_ME", "user_ALEX"])
         let inbox = state.updating(direct)

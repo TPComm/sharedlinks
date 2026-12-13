@@ -172,8 +172,7 @@ private struct LinkPage: View {
 
     private var about: some View {
         let sender = mine ? "You sent this" : "From \(inbox.name(of: link.addedBy))"
-        // Which chat, once there's more than one.
-        let chat = inbox.hasChats ? inbox.group(link.groupID).map { " in \(inbox.title(of: $0))" } : nil
+        let chat = inbox.attributionChatTitle(for: link).map { " in \($0)" }
         let from = sender + (chat ?? "")
         return VStack(alignment: .leading, spacing: 14) {
             // Who sent it, and their note as a message from them.
