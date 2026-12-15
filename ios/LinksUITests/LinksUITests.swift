@@ -20,6 +20,64 @@ final class LinksUITests: XCTestCase {
 
     // MARK: Inbox
 
+    func testQueueSortsAndFiltersBySource() throws {
+        let name = "Queue \(shortID())"
+        let me = try server.state(as: server.me).me
+        let chat = try server.startChat(name: name, members: [me], as: server.friend)
+        leaveAfterwards(chat.id)
+        let older = try server.add(uniqueURL(), to: chat.id, as: server.friend)
+        let youtube = try server.add("https://youtu.be/\(shortID())", to: chat.id, as: server.friend)
+        let newer = try server.add(uniqueURL(), to: chat.id, as: server.friend)
+
+        launch()
+        pickChat(name)
+        let olderRow = waitForRow(older, in: "toWatch")
+        let newerRow = waitForRow(newer, in: "toWatch")
+        let youtubeRow = waitForRow(youtube, in: "toWatch")
+        let options = app.buttons["queue.options"]
+        XCTAssertLessThan(newerRow.frame.minY, olderRow.frame.minY, "Newest should be first by default")
+
+        options.tap()
+        app.buttons["Oldest First"].tap()
+        XCTAssertLessThan(olderRow.frame.minY, newerRow.frame.minY, "Oldest should now be first")
+
+        options.tap()
+        XCTAssertFalse(app.buttons["TikTok"].exists, "The menu offers only sources in this chat's queue")
+        app.buttons["YouTube"].tap()
+        XCTAssert(olderRow.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(newerRow.exists)
+        XCTAssert(youtubeRow.exists)
+
+        options.tap()
+        app.buttons["All Sources"].tap()
+        XCTAssert(olderRow.waitForExistence(timeout: 5))
+        XCTAssert(newerRow.exists)
+
+        app.quit()
+        launch()
+        pickChat(name)
+        XCTAssert(olderRow.waitForExistence(timeout: 5))
+        XCTAssert(newerRow.waitForExistence(timeout: 5))
+        XCTAssertLessThan(olderRow.frame.minY, newerRow.frame.minY, "Sort order should survive relaunch")
+        options.tap()
+        app.buttons["Newest First"].tap()
+
+        options.tap()
+        app.buttons["YouTube"].tap()
+        app.buttons["swipeQueue.open"].tap()
+        XCTAssert(app.descendants(matching: .any)["swipeQueue.card.\(youtube.id)"].waitForExistence(timeout: 10))
+        app.scrollViews["swipeQueue"].swipeUp()
+        let done = app.buttons["swipeQueue.done"]
+        XCTAssert(done.waitForExistence(timeout: 10), "Swipe Through included another source")
+        XCTAssert(app.staticTexts["Done With This Source"].exists)
+        done.tap()
+        XCTAssert(app.buttons["Show All Sources"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["swipeQueue.open"].exists)
+        app.buttons["Show All Sources"].tap()
+        XCTAssert(olderRow.waitForExistence(timeout: 5))
+        XCTAssert(newerRow.exists)
+    }
+
     func testWrappedShowsTopSenderAndShare() throws {
         let meID = try server.state(as: server.me).me
         let chat = try server.startChat(name: "Wrapped \(shortID())", members: [meID], as: server.friend)

@@ -74,14 +74,20 @@ struct InboxView: View {
 
 struct LinkListScreen: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("queueSortOrder") private var queueOrder = QueuePresentation.Order.newestFirst
+    @State private var queueSource: QueuePresentation.Source?
     let filter: InboxFilter
     var query: String = ""
     var search = false
 
     var body: some View {
         let tab = search ? .search : InboxTab(filter)
+        let queue = tab == .toWatch
+            ? QueuePresentation(model.inbox, in: model.chat, order: queueOrder, source: queueSource)
+            : nil
         NavigationStack(path: Binding(get: { model.paths[tab] ?? [] }, set: { model.paths[tab] = $0 })) {
-            LinkList(filter: filter, query: query, tab: tab)
+            LinkList(filter: filter, query: query, tab: tab, queue: queue,
+                     queueOrder: $queueOrder, queueSource: $queueSource)
                 .navigationTitle(search ? InboxFilter.all.title : filter.title)
                 .navigationDestination(for: Int.self) { LinkDetailView(linkID: $0) }
                 .toolbar {
@@ -89,10 +95,10 @@ struct LinkListScreen: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         ActivityButton()
                     }
-                    if filter == .toWatch, !model.inbox.links(for: .toWatch, in: model.chat).isEmpty {
+                    if let queue, !queue.links.isEmpty {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
-                                model.swipeQueue = SwipeQueue(model.inbox, in: model.chat)
+                                model.swipeQueue = SwipeQueue(model.inbox, in: model.chat, source: queueSource)
                             } label: {
                                 Label("Swipe Through", systemImage: "rectangle.stack")
                             }
@@ -146,6 +152,9 @@ struct LinkList: View {
     let filter: InboxFilter
     let query: String
     let tab: InboxTab
+    let queue: QueuePresentation?
+    @Binding var queueOrder: QueuePresentation.Order
+    @Binding var queueSource: QueuePresentation.Source?
 
     private var chat: Int? { tab == .favorites ? nil : model.chat }
 
@@ -161,7 +170,7 @@ struct LinkList: View {
     }
 
     private func list(on date: Date) -> some View {
-        let links = model.inbox.links(for: filter, in: chat, matching: query)
+        let links = queue?.links ?? model.inbox.links(for: filter, in: chat, matching: query)
         return List {
             if filter == .watched && query.isEmpty,
                !model.inbox.throwbacks(in: model.chat, now: date, minimumAge: ThrowbackCard.minimumAge).isEmpty {
@@ -184,6 +193,11 @@ struct LinkList: View {
         .sheet(isPresented: $inviting, onDismiss: { model.showTourIfNeeded() }) {
             InviteSheet()
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let queue, !queue.sources.isEmpty || queueSource != nil {
+                queueControls(sources: queue.sources)
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             if model.isOffline {
                 Label("Offline. Showing what was here last.", systemImage: "wifi.slash")
@@ -196,9 +210,65 @@ struct LinkList: View {
         }
     }
 
+    private func queueControls(sources: [QueuePresentation.Source]) -> some View {
+        let title = queueSource.map { "Sort & Filter: \($0.title)" } ?? "Sort & Filter"
+        return HStack {
+            Spacer()
+            Menu {
+                Section("Sort Order") {
+                    Picker("Sort Order", selection: $queueOrder) {
+                        ForEach(QueuePresentation.Order.allCases, id: \.self) { order in
+                            Text(order.title).tag(order)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
+                Section("Source") {
+                    sourceButton(nil)
+                    ForEach(sources, id: \.self) { source in
+                        sourceButton(source)
+                    }
+                }
+            } label: {
+                Label(title, systemImage: "line.3.horizontal.decrease.circle")
+                    .font(.subheadline)
+                    .lineLimit(1)
+            }
+            .accessibilityLabel("Sort & Filter")
+            .accessibilityValue("\(queueOrder.title), \(queueSource?.title ?? "All Sources")")
+            .accessibilityIdentifier("queue.options")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func sourceButton(_ source: QueuePresentation.Source?) -> some View {
+        let title = source?.title ?? "All Sources"
+        return Button {
+            queueSource = source
+        } label: {
+            if queueSource == source {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+        .accessibilityAddTraits(queueSource == source ? .isSelected : [])
+    }
+
     @ViewBuilder private var emptyState: some View {
         if !query.isEmpty {
             ContentUnavailableView.search(text: query)
+        } else if tab == .toWatch, let queueSource {
+            ContentUnavailableView {
+                Label("No Links from \(queueSource.title)", systemImage: "line.3.horizontal.decrease.circle")
+            } description: {
+                Text("Choose another source or show the whole queue.")
+            } actions: {
+                Button("Show All Sources") { self.queueSource = nil }
+                    .buttonStyle(.borderedProminent)
+            }
         } else if filter == .favorites {
             ContentUnavailableView("No Favorites Yet", systemImage: "star",
                                    description: Text("Star a link to save it here. Only you can see your favorites."))

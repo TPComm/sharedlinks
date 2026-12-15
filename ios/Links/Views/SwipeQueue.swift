@@ -89,10 +89,14 @@ struct SwipeQueueView: View {
 
     private var end: some View {
         ContentUnavailableView {
-            Label("All Caught Up", systemImage: "checkmark.circle")
+            Label(queue.source == nil ? "All Caught Up" : "Done With This Source", systemImage: "checkmark.circle")
         } description: {
-            Text(queue.linkIDs.count == 1 ? "You've been through the link in your Queue."
-                 : "You've been through all \(queue.linkIDs.count) links in your Queue.")
+            if let source = queue.source {
+                Text("You've been through the Queue links from \(source.title).")
+            } else {
+                Text(queue.linkIDs.count == 1 ? "You've been through the link in your Queue."
+                     : "You've been through all \(queue.linkIDs.count) links in your Queue.")
+            }
         } actions: {
             Button("Done") { model.swipeQueue = nil }
                 .buttonStyle(.borderedProminent)
