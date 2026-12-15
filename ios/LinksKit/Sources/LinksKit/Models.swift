@@ -497,6 +497,11 @@ public extension InboxState {
     /// More than one chat: only then do the lists, sheets and widgets say which chat a link is in.
     var hasChats: Bool { groups.count > 1 }
 
+    func attributionChatTitle(for link: SharedLink) -> String? {
+        guard hasChats, let group = group(link.groupID), !group.isDirect else { return nil }
+        return title(of: group)
+    }
+
     /// Other people in a chat who are still in Links, oldest member first.
     func otherMembers(of group: LinkGroup) -> [LinkUser] {
         group.members.compactMap { id in id == me ? nil : user(id) }.filter { !$0.isLegacy }
