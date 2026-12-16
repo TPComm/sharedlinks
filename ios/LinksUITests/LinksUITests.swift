@@ -20,6 +20,31 @@ final class LinksUITests: XCTestCase {
 
     // MARK: Inbox
 
+    func testDailyCatchUpClearsQueueSourceFilter() throws {
+        let name = "Catch-Up \(shortID())"
+        let me = try server.state(as: server.me).me
+        let chat = try server.startChat(name: name, members: [me], as: server.friend)
+        leaveAfterwards(chat.id)
+        let youtube = try server.add("https://youtu.be/\(shortID())", to: chat.id, as: server.friend)
+        let web = try server.add(uniqueURL(), to: chat.id, as: server.friend)
+        let catchUp = URL(string: "sharedlinks://test-daily-catch-up")!
+
+        launch(opening: [catchUp])
+        pickChat(name)
+        waitForRow(youtube, in: "toWatch")
+        let webRow = waitForRow(web, in: "toWatch")
+        let options = app.buttons["queue.options"]
+        let unfiltered = try XCTUnwrap(options.value as? String)
+        XCTAssertTrue(unfiltered.hasSuffix(", All Sources"), unfiltered)
+        options.tap()
+        app.buttons["YouTube"].tap()
+        XCTAssert(webRow.waitForNonExistence(timeout: 5))
+
+        app.openInApp(catchUp)
+        waitFor(app.buttons["chatPicker"], labelContaining: "All Chats")
+        waitFor(options, value: unfiltered, timeout: 10)
+    }
+
     func testQueueSortsAndFiltersBySource() throws {
         let name = "Queue \(shortID())"
         let me = try server.state(as: server.me).me
