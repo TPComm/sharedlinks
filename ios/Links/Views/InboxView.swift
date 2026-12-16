@@ -75,19 +75,19 @@ struct InboxView: View {
 struct LinkListScreen: View {
     @Environment(AppModel.self) private var model
     @AppStorage("queueSortOrder") private var queueOrder = QueuePresentation.Order.newestFirst
-    @State private var queueSource: QueuePresentation.Source?
     let filter: InboxFilter
     var query: String = ""
     var search = false
 
     var body: some View {
+        @Bindable var model = model
         let tab = search ? .search : InboxTab(filter)
         let queue = tab == .toWatch
-            ? QueuePresentation(model.inbox, in: model.chat, order: queueOrder, source: queueSource)
+            ? QueuePresentation(model.inbox, in: model.chat, order: queueOrder, source: model.queueSource)
             : nil
         NavigationStack(path: Binding(get: { model.paths[tab] ?? [] }, set: { model.paths[tab] = $0 })) {
             LinkList(filter: filter, query: query, tab: tab, queue: queue,
-                     queueOrder: $queueOrder, queueSource: $queueSource)
+                     queueOrder: $queueOrder, queueSource: $model.queueSource)
                 .navigationTitle(search ? InboxFilter.all.title : filter.title)
                 .navigationDestination(for: Int.self) { LinkDetailView(linkID: $0) }
                 .toolbar {
@@ -98,7 +98,7 @@ struct LinkListScreen: View {
                     if let queue, !queue.links.isEmpty {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
-                                model.swipeQueue = SwipeQueue(model.inbox, in: model.chat, source: queueSource)
+                                model.swipeQueue = SwipeQueue(model.inbox, in: model.chat, source: model.queueSource)
                             } label: {
                                 Label("Swipe Through", systemImage: "rectangle.stack")
                             }

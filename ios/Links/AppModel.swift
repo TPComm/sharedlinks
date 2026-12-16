@@ -33,6 +33,7 @@ final class AppModel {
     var tab: InboxTab = .toWatch
     /// The chat the lists show; `nil` is all of them. The To Watch badge always counts every chat.
     var chat: Int?
+    var queueSource: QueuePresentation.Source?
     /// The chat sheet showing, from the inbox's chat picker.
     var chatSheet: ChatSheet?
     /// Each tab's stack of link pages, by link id. Kept here, not in the views, so a widget can
@@ -236,6 +237,7 @@ final class AppModel {
         invites = []
         paths = [:]
         chat = nil
+        queueSource = nil
         chatSheet = nil
         UNUserNotificationCenter.current().setBadgeCount(0)
         UNUserNotificationCenter.current().removeAllDeliveredNotifications() // names and titles from this account
@@ -1149,6 +1151,7 @@ final class AppModel {
         handle(DeepLink.inbox.url)
         tab = .toWatch
         chat = nil
+        queueSource = nil
         paths[.toWatch] = []
     }
 

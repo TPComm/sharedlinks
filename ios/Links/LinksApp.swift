@@ -110,7 +110,12 @@ struct RootView: View {
         .onOpenURL { model.handle($0) }
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: testOpenURL)) { notification in
-            if let url = notification.object as? URL { model.handle(url) }
+            guard let url = notification.object as? URL else { return }
+            if url.absoluteString == "sharedlinks://test-daily-catch-up" {
+                delegate.openQueue = true
+            } else {
+                model.handle(url)
+            }
         }
         #endif
         // Again for each sign-in: the token moves to whoever signed in on this phone.
