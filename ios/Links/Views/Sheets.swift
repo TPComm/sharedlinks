@@ -2,12 +2,19 @@ import LinksKit
 import SwiftUI
 
 struct AddLinkSheet: View {
+    private struct Attempt: Equatable {
+        let text: String
+        let note: String
+        let groupID: Int?
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
     @State private var note = ""
     @State private var sending = false
     @State private var failure: String?
+    @State private var savedAttempt: Attempt?
     @State private var inviting = false
     /// The chat it goes to: the one the lists show, else the default chat.
     @State private var groupID: Int?
@@ -22,6 +29,8 @@ struct AddLinkSheet: View {
     private var detected: URL? { LinkText.firstURL(in: text) }
 
     private var needsChat: Bool { model.inbox.groups.isEmpty }
+
+    private var attempt: Attempt { Attempt(text: text, note: note, groupID: groupID) }
 
     var body: some View {
         NavigationStack {
@@ -76,6 +85,11 @@ struct AddLinkSheet: View {
                         .accessibilityIdentifier("addLink.chat")
                     }
                 }
+                if savedAttempt == attempt {
+                    Section {
+                        Label("Saved in Profile → Drafts.", systemImage: "tray")
+                    }
+                }
             }
             .navigationTitle("New Link")
             .navigationBarTitleDisplayMode(.inline)
@@ -93,13 +107,17 @@ struct AddLinkSheet: View {
                             .accessibilityIdentifier("addLink.sending")
                     } else {
                         Button("Send") {
+                            let attempt = attempt
                             sending = true
                             Task {
                                 do {
-                                    try await model.send(text, note: note, groupID: groupID)
+                                    try await model.send(attempt.text, note: attempt.note, groupID: attempt.groupID)
                                     // Not dismiss(): send() also switches to Sent, and a dismiss in that
                                     // same update can be dropped, leaving the sheet open.
                                     model.showAddSheet = false
+                                } catch let error as ShareSendFailure {
+                                    savedAttempt = error.savedDraft ? attempt : nil
+                                    failure = error.localizedDescription
                                 } catch {
                                     failure = error.localizedDescription
                                 }

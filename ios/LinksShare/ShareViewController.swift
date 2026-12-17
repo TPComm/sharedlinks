@@ -28,7 +28,7 @@ final class ShareViewController: UIViewController {
 @MainActor @Observable
 final class ShareModel {
     enum Phase: Equatable {
-        case loading, ready, noLink, signedOut, sending, sent, duplicate(String), failed(String)
+        case loading, ready, noLink, signedOut(draftSaved: Bool), sending, sent, duplicate(String), failed(String)
         /// Opened with the tour's practice link: compose as usual, but Send sends nothing.
         case practice, practiceSent
     }
@@ -76,7 +76,7 @@ final class ShareModel {
             return
         }
         guard SessionStore.isSignedIn else {
-            phase = .signedOut
+            phase = .signedOut(draftSaved: false)
             return
         }
         guard let url else {
@@ -136,8 +136,10 @@ final class ShareModel {
         }
         guard let url else { return }
         phase = .sending
+        let client = APIClient()
+        let drafts = ShareDraftStore(accountID: SessionStore.currentUser?.id ?? snapshot?.me, token: client.token)
         do {
-            let result = try await APIClient().add(url.absoluteString, note: note, groupID: groupID)
+            let result = try await drafts.send(url.absoluteString, note: note, groupID: groupID, using: client)
             InboxSnapshot.update { state in
                 if !state.links.contains(where: { $0.id == result.link.id }) { state.links.insert(result.link, at: 0) }
             }
@@ -154,8 +156,13 @@ final class ShareModel {
             }
             try? await Task.sleep(for: .seconds(1.1))
             context?.completeRequest(returningItems: nil)
-        } catch APIError.signedOut {
-            phase = .signedOut
+        } catch let failure as ShareSendFailure {
+            if failure.isSignedOut {
+                phase = .signedOut(draftSaved: failure.savedDraft)
+            } else {
+                let hint = failure.savedDraft ? " Saved in Profile → Drafts." : ""
+                phase = .failed(failure.localizedDescription + hint)
+            }
         } catch {
             phase = .failed(error.localizedDescription)
         }
