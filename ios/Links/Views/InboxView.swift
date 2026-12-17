@@ -352,25 +352,17 @@ private struct SearchFilterControls: View {
     let inbox: InboxState
     @Binding var filters: InboxSearchFilters
 
-    private var senders: [String] {
-        Set(inbox.links.map(\.addedBy)).sorted {
-            let order = senderName($0).localizedStandardCompare(senderName($1))
-            return order == .orderedSame ? $0 < $1 : order == .orderedAscending
-        }
-    }
-
-    private func senderName(_ id: String) -> String {
-        id == inbox.me ? "You" : inbox.name(of: id)
-    }
-
     var body: some View {
-        let sender = filters.senderID.map(senderName) ?? "Any Sender"
+        let senders = inbox.searchSenders
+        let sender = filters.senderID.map { id in
+            senders.first { $0.id == id }?.label ?? inbox.name(of: id)
+        } ?? "Any Sender"
         HStack {
             Menu {
                 Picker("Sender", selection: $filters.senderID) {
                     Text("Any Sender").tag(String?.none)
-                    ForEach(senders, id: \.self) { id in
-                        Text(senderName(id)).tag(String?.some(id))
+                    ForEach(senders) { sender in
+                        Text(sender.label).tag(String?.some(sender.id))
                     }
                 }
                 .pickerStyle(.inline)

@@ -440,6 +440,11 @@ public enum InboxFilter: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
+public struct InboxSearchSender: Identifiable, Sendable {
+    public let id: String
+    public let label: String
+}
+
 public enum InboxSearchDate: CaseIterable, Sendable {
     case anyTime, last7Days, last30Days, lastMonth
 
@@ -646,6 +651,23 @@ public extension InboxState {
         var state = self
         state.blocked.removeAll { $0 == id }
         return state
+    }
+
+    var searchSenders: [InboxSearchSender] {
+        let idsByName = Dictionary(grouping: Set(links.map(\.addedBy))) { id in
+            id == me ? "You" : name(of: id)
+        }
+        return idsByName.flatMap { name, ids in
+            let idsBySuffix = Dictionary(grouping: ids) { String($0.suffix(6)) }
+            return ids.map { id in
+                let suffix = String(id.suffix(6))
+                let label = ids.count == 1 ? name : "\(name) (\(idsBySuffix[suffix]?.count == 1 ? suffix : id))"
+                return InboxSearchSender(id: id, label: label)
+            }
+        }.sorted {
+            let order = $0.label.localizedStandardCompare($1.label)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
     }
 
     /// One list's links, optionally narrowed by chat, search text, sender and share date.

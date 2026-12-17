@@ -129,6 +129,20 @@ struct InboxStateTests {
                             sharedDuring: newer..<newer.addingTimeInterval(1)).map(\.id) == [5])
     }
 
+    @Test func searchSenderChoicesDisambiguateAccountsWithTheSameName() {
+        var inbox = state
+        inbox.users[2] = LinkUser(id: "user_1ABC123", name: "Sam Lee")
+        inbox.users[3] = LinkUser(id: "user_2ABC123", name: "Sam Lee")
+        inbox.links[1].addedBy = "user_1ABC123"
+        inbox.links[3].addedBy = "user_2ABC123"
+        let labels = Dictionary(uniqueKeysWithValues: inbox.searchSenders.map { ($0.id, $0.label) })
+        #expect(labels == [
+            "user_ME": "You", "user_SAM": "Sam Lee (er_SAM)",
+            "user_1ABC123": "Sam Lee (user_1ABC123)", "user_2ABC123": "Sam Lee (user_2ABC123)",
+        ])
+        #expect(inbox.links(for: .all, senderID: "user_2ABC123").map(\.id) == [2])
+    }
+
     @Test func searchDatesUseLocalCalendarDaysAndMonths() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
