@@ -65,7 +65,7 @@ public struct ShareDraftStore: Sendable {
         } catch let error as URLError where error.code == .cancelled {
             throw error
         } catch {
-            let url = LinkText.webURL(fromSharedItem: text) ?? LinkText.firstURL(in: text)
+            let url = LinkText.webURL(fromSharedText: text)
             let saved = url.map {
                 (try? save(ShareDraft(text: text, url: $0, note: note, groupID: groupID, savedAt: .now))) ?? false
             } ?? false
