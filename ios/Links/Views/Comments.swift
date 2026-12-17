@@ -50,10 +50,12 @@ final class LinkThread {
         guard canSend else { return }
         saving = true
         saveError = nil
+        let editedComment = editing
         do {
-            try await model.saveComment(linkID, comment: editing, body: body, photo: draftPhoto)
+            try await model.saveComment(linkID, comment: editedComment, body: body,
+                                        photo: editedComment == nil ? draftPhoto : nil)
             draft = ""
-            draftPhoto = nil
+            if editedComment == nil { draftPhoto = nil }
             editing = nil
         } catch {
             saveError = error.localizedDescription

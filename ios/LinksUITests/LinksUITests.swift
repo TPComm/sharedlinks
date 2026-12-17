@@ -706,6 +706,7 @@ final class LinksUITests: XCTestCase {
         for _ in 0..<4 where !edit.isHittable { page.swipeUp() }
         XCTAssert(edit.waitForExistence(timeout: 10))
         edit.tap()
+        XCTAssertFalse(app.buttons["comments.attachPhoto"].exists)
         field.tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "I watched it twice".count))
         type("Even better the second time", into: field)
@@ -716,6 +717,7 @@ final class LinksUITests: XCTestCase {
             }
         }
         XCTAssertEqual(try server.state(as: server.me).link(link.id)?.note, note)
+        XCTAssert(app.buttons["comments.attachPhoto"].waitForExistence(timeout: 5))
         let delete = app.buttons["comment.delete.\(posted.id)"]
         for _ in 0..<3 where !delete.isHittable { page.swipeUp() }
         delete.tap()
