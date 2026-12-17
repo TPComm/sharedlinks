@@ -136,6 +136,7 @@ struct ShareComposeView: View {
                     .foregroundStyle(.primary)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("share.openExistingLink")
         default:
             EmptyView()
         }

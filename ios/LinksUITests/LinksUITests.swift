@@ -1747,6 +1747,27 @@ final class LinksUITests: XCTestCase {
         XCTAssert(to.waitForNonExistence(timeout: 10), "the Share Extension stayed open")
     }
 
+    func testSharingARowBackToItsChatOpensTheOriginalLink() throws {
+        let link = try seed(by: server.friend)
+        launch()
+        let row = waitForRow(link, in: "toWatch")
+        menu(on: row, item: "Share…").tap()
+        let sheet = app.collectionViews["activityCollectionView"]
+        XCTAssert(sheet.waitForExistence(timeout: 30), "no share sheet")
+        if !sheet.cells["Links"].waitForExistence(timeout: 10) {
+            sheet.cells["More"].tap()
+        }
+        app.cells["Links"].firstMatch.tap()
+        let send = app.buttons["share.send"]
+        XCTAssert(send.waitForExistence(timeout: 30), "no Links compose sheet")
+        send.tap()
+        let existing = app.buttons["share.openExistingLink"]
+        XCTAssert(existing.waitForExistence(timeout: 30), "no duplicate notice")
+        existing.tap()
+        XCTAssert(existing.waitForNonExistence(timeout: 15), "the Share extension stayed open")
+        XCTAssert(page(link).waitForExistence(timeout: 10), "the original link did not open without switching apps")
+    }
+
     // MARK: Helpers
 
     private func openChatPicker() {

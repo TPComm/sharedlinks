@@ -167,7 +167,9 @@ final class ShareModel {
             phase = .failed("Couldn't open the existing link. Try again.")
             return
         }
-        finish()
+        context?.completeRequest(returningItems: nil) { expired in
+            if !expired { PendingLinkOpen.notify() }
+        }
     }
 
     func finish() {

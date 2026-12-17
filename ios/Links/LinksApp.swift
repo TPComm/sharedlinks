@@ -1,13 +1,15 @@
 import AppIntents
+import CoreFoundation
 import LinksKit
 import SwiftUI
 import UIKit
 #if DEBUG
-import CoreFoundation
 import notify
 
 private let testOpenURL = Notification.Name("LinksTestOpenURL")
 #endif
+
+private let pendingLinkOpen = Notification.Name("LinksPendingLinkOpen")
 
 @main
 struct LinksApp: App {
@@ -28,6 +30,9 @@ struct LinksApp: App {
         #endif
         let model = AppModel()
         _model = State(initialValue: model)
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+            DispatchQueue.main.async { NotificationCenter.default.post(name: pendingLinkOpen, object: nil) }
+        }, PendingLinkOpen.notificationName as CFString, nil, .deliverImmediately)
         #if DEBUG
         // XCTest relaunching or reopening the app terminates and re-finds its process, which a slow
         // CI Simulator fails at ("Failed to terminate", "does not have a process ID"). The UI tests
@@ -80,7 +85,7 @@ struct RootView: View {
                     .onAppear(perform: restoreNavigation)
                     .task(id: scenePhase) {
                         guard scenePhase == .active else { return }
-                        if let id = PendingLinkOpen.take() { model.handle(DeepLink.open(linkID: id).url) }
+                        openPendingLink()
                         model.showTourIfNeeded()
                         await model.loadAccount()
                         if let token = delegate.deviceToken { await model.registerDevice(token) }
@@ -88,6 +93,10 @@ struct RootView: View {
                     }
                     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                         model.showTourIfNeeded()
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: pendingLinkOpen)) { _ in
+                        guard scenePhase == .active, UIApplication.shared.applicationState == .active else { return }
+                        openPendingLink()
                     }
                     .task(id: scenePhase == .active ? model.featureTourRequest?.id : nil) {
                         guard scenePhase == .active, let id = model.featureTourRequest?.id else { return }
@@ -149,6 +158,10 @@ struct RootView: View {
             Text(model.errorMessage ?? "")
         }
         .overlay(alignment: .bottom) { ToastView() }
+    }
+
+    private func openPendingLink() {
+        if let id = PendingLinkOpen.take() { model.handle(DeepLink.open(linkID: id).url) }
     }
 
     private func restoreNavigation() {

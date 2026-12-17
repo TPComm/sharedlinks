@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -10,6 +11,7 @@ enum CacheLocation {
 }
 
 public enum PendingLinkOpen {
+    public static let notificationName = "com.tpcomm.links.pending-link-open"
     private static var fileURL: URL { CacheLocation.root.appending(path: "pending-link-open") }
 
     @discardableResult
@@ -26,6 +28,11 @@ public enum PendingLinkOpen {
         guard let value = try? String(contentsOf: fileURL, encoding: .utf8),
               (try? FileManager.default.removeItem(at: fileURL)) != nil else { return nil }
         return Int(value)
+    }
+
+    public static func notify() {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName(rawValue: notificationName as CFString), nil, nil, true)
     }
 
     static func clear() {
