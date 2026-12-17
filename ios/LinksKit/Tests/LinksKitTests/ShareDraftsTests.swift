@@ -78,6 +78,28 @@ struct ShareDraftsTests {
         }
     }
 
+    @Test func editedRetriesReplaceTheDraftReturnedByTheFailedSend() async throws {
+        try await withTempCache { _ in
+            let offline = StubServer(always: .fail(.notConnectedToInternet))
+            var previous: ShareDraft?
+            for editedNote in [note, "Edited while offline"] {
+                do {
+                    _ = try await drafts.send(text, note: editedNote, groupID: 42, replacing: previous, using: offline.client())
+                    Issue.record("Expected the send to fail")
+                } catch let failure as ShareSendFailure {
+                    let draft = try #require(failure.draft)
+                    #expect(draft.note == editedNote)
+                    #expect(drafts.load().map(\.id) == [draft.id])
+                    previous = draft
+                }
+            }
+
+            let online = StubServer(always: .json(#"{"link": \#(Fixture.link(id: 9)), "duplicate": false}"#, status: 201))
+            _ = try await drafts.send(text, note: "Edited before sending", groupID: 42, replacing: previous, using: online.client())
+            #expect(drafts.load().isEmpty)
+        }
+    }
+
     @Test func draftSavedBeforeFirstSyncIsVisibleOnlyToItsSession() async throws {
         try await withTempCache { _ in
             let signedOut = StubServer(always: .json("{}", status: 401))

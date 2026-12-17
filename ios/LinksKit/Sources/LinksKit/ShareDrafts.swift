@@ -17,8 +17,9 @@ public struct ShareDraft: Codable, Sendable, Identifiable, Equatable {
 
 public struct ShareSendFailure: LocalizedError {
     public let cause: any Error
-    public let savedDraft: Bool
+    public let draft: ShareDraft?
 
+    public var savedDraft: Bool { draft != nil }
     public var errorDescription: String? { cause.localizedDescription }
     public var isSignedOut: Bool { (cause as? APIError) == .signedOut }
 }
@@ -66,22 +67,22 @@ public struct ShareDraftStore: Sendable {
             throw error
         } catch {
             let url = LinkText.webURL(fromSharedText: text)
-            let saved = url.map {
-                (try? save(ShareDraft(text: text, url: $0, note: note, groupID: groupID, savedAt: .now))) ?? false
-            } ?? false
-            if saved, let previous, previous.id != id { try? remove(previous) }
-            throw ShareSendFailure(cause: error, savedDraft: saved)
+            let saved: ShareDraft? = url.flatMap {
+                try? save(ShareDraft(text: text, url: $0, note: note, groupID: groupID, savedAt: .now))
+            }
+            if saved != nil, let previous, previous.id != id { try? remove(previous) }
+            throw ShareSendFailure(cause: error, draft: saved)
         }
     }
 
     // One atomically written file per payload, so simultaneous shares don't overwrite
     // one another's list and an unchanged retry doesn't create another draft.
-    private func save(_ draft: ShareDraft) throws -> Bool {
-        guard let directory = directories.first else { return false }
+    private func save(_ draft: ShareDraft) throws -> ShareDraft? {
+        guard let directory = directories.first else { return nil }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try APIClient.encoder.encode(draft)
         try data.write(to: file(draft.id, in: directory), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        return true
+        return draft
     }
 
     public func remove(_ draft: ShareDraft) throws {
