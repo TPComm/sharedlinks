@@ -69,6 +69,7 @@ export interface CommentRow {
   body: string;
   created_at: number;
   edited_at: number | null;
+  has_photo?: boolean;
 }
 
 export interface GroupRow {
@@ -219,6 +220,7 @@ export function openDatabase(dataDir: string, legacyAllowedEmails: string[] = []
   migrateToV23(db);
   migrateToV24(db);
   migrateToV25(db);
+  migrateToV26(db);
   db.transaction(() => {
     const update = db.query("UPDATE links SET share_token = ? WHERE id = ? AND share_token IS NULL");
     for (const row of db.query("SELECT id FROM links WHERE share_token IS NULL").all() as { id: number }[]) {
@@ -320,6 +322,21 @@ function migrateToV25(db: Database) {
         created_at INTEGER NOT NULL
       );
       PRAGMA user_version = 25;
+    `);
+  })();
+}
+
+function migrateToV26(db: Database) {
+  const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
+  if (user_version >= 26) return;
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS comment_photos (
+        comment_id INTEGER PRIMARY KEY REFERENCES comments(id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        bytes BLOB NOT NULL
+      );
+      PRAGMA user_version = 26;
     `);
   })();
 }

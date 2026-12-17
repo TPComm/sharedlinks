@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { Accounts, AuthError, INVITE_TOKEN_RE, MAX_GROUP_MEMBERS, MAX_PHOTO_BYTES, photoType, publicUser, reportPhoto } from "./accounts.ts";
+import { Accounts, AuthError, INVITE_TOKEN_RE, MAX_GROUP_MEMBERS, MAX_PHOTO_BYTES, photoType, publicUser, reportPhoto, validatePhoto } from "./accounts.ts";
 import type { Config } from "./config.ts";
 import { defaultGroup, deleteEmptyGroups, deleteLink, ensureDirectChatsFor, LEGACY, now, openDatabase, sharesGroupWithDirectPeer, SHARED_SENDER_LINK, UNSEEN_LINK, VISIBLE_LINK as VISIBLE, type CommentRow, type GroupRow, type LinkRow, type UserRow } from "./db.ts";
 import { BadRequest, canonical, clipText, extractUrl } from "./links.ts";
@@ -170,7 +170,7 @@ function privacyPage(email: string, sessionDays: number): string {
 <h2>What Links keeps, and why</h2>
 <ul>
 <li><b>Your account:</b> your email address, display name and profile photo. They come from WorkOS, our sign-in provider, when you first sign in, and you can change your name and photo in the app; a photo you choose is stored on our server. They sign you in, match invites sent to you, and show your friends who sent what.</li>
-<li><b>What you do in Links:</b> the links you send and their notes, your comments, which links you've seen, your reactions, your private favorites, the reports you make and the people you block. For each link the server also fetches its title, author and thumbnail from the link's page.</li>
+<li><b>What you do in Links:</b> the links you send and their notes, your comments and any photos you attach, which links you've seen, your reactions, your private favorites, the reports you make and the people you block. For each link the server also fetches its title, author and thumbnail from the link's page.</li>
 <li><b>Invites you send:</b> the email address you invite, if you type one, when the invite expires, and who used it. They start a private chat with your friend; cancelling an invite deletes it. Chat invite links let people already on Links join a chat; their token, creator and creation time are stored until someone in the chat turns the link off or resets it (or the chat is deleted).</li>
 <li><b>Signed-in devices:</b> a scrambled (hashed) copy of each device's sign-in token, with when it was created and last used, and the push notification token Apple gives the app on that device, which the server uses to send it notifications.</li>
 <li><b>Server logs:</b> one line per request, with what was asked for (for example, "mark link 12 seen") and whether it worked, plus messages about errors and events, which can include a link's address or an account's ID. They're used to fix problems.</li>
@@ -182,6 +182,7 @@ function privacyPage(email: string, sessionDays: number): string {
 <h2>Who else sees it</h2>
 <ul>
 <li><b>The people in your chats</b> see your name and photo. People only lists people you share a chat with. Anyone with a link's share URL can see its title, thumbnail and original URL. Notes, who sent it, comments, reactions and activity stay private to the chat. Favorites are visible only in your account and don't send notifications. Your name and photo can still appear on links in a chat you've left, or under Blocked People for someone who blocked you. Reports and blocks are private: only the person who runs the server reads reports.</li>
+<li><b>Comment photos</b> are available only to signed-in members of that chat. They aren't included in public share pages or push notifications. Deleting a comment deletes its photo. If a comment is reported, the report records whether it had a photo, not the image itself.</li>
 <li><b>WorkOS</b> runs sign-in. It keeps your email, your sign-in details and the sign-ins you make, and gets the app's name and version and your iOS version when you sign in, plus, like any website, your IP address and browser details while you sign in. See the <a href="https://workos.com/legal/privacy">WorkOS privacy policy</a>.</li>
 <li><b>Apple</b> delivers push notifications. For each one, the server sends Apple your device's push token and what the notification shows: who sent a link, nudged you, reacted or commented, the chat's name, the link's title and note (shortened if long), the reaction or shortened comment text, and how many links are in your Queue tab, along with a link to the sender's profile photo for a new link (anyone holding that link can open the photo), and Links' own numbers for the link, its sender, its chat and the comment. See the <a href="https://www.apple.com/legal/privacy/">Apple privacy policy</a>.</li>
 <li><b>Grafana Cloud</b> (Grafana Labs) keeps a copy of the server logs, the web server's and the daily backup's own messages, and the server health figures, so problems can be spotted and fixed. See the <a href="https://grafana.com/legal/privacy-policy/">Grafana Labs privacy policy</a>.</li>
@@ -420,7 +421,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
   function commentSummaries(me: string, field: "group_id" | "id", id?: number) {
     const only = id === undefined ? "" : ` AND links.${field} = ?2`;
     return db.query(`SELECT link_id, comment_count, person, snippet, at FROM (
-      SELECT c.link_id, c.person, substr(c.body, 1, 120) AS snippet, c.created_at AS at,
+      SELECT c.link_id, c.person, COALESCE(NULLIF(substr(c.body, 1, 120), ''), 'Photo') AS snippet, c.created_at AS at,
         count(*) OVER (PARTITION BY c.link_id) AS comment_count,
         row_number() OVER (PARTITION BY c.link_id ORDER BY c.created_at DESC, c.id DESC) AS rank
       FROM comments c JOIN links ON links.id = c.link_id
@@ -437,28 +438,52 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     link.last_comment = { person: summary.person, snippet: summary.snippet, at: summary.at };
   }
 
+  const commentFields = "comments.*, EXISTS (SELECT 1 FROM comment_photos WHERE comment_id = comments.id) AS photo_present";
+  function commentPayload({ photo_present, ...comment }: CommentRow & { photo_present: number }): CommentRow {
+    return photo_present ? { ...comment, has_photo: true } : comment;
+  }
+
   function commentsFor(id: number, me: string): CommentRow[] {
-    return db.query(`SELECT * FROM comments WHERE link_id = ?2
+    const rows = db.query(`SELECT ${commentFields} FROM comments WHERE link_id = ?2
       AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = ?1 AND blocked = comments.person)
       AND NOT EXISTS (SELECT 1 FROM reports WHERE reporter = ?1 AND comment_id = comments.id)
-      ORDER BY created_at, id`).all(me, id) as CommentRow[];
+      ORDER BY created_at, id`).all(me, id) as (CommentRow & { photo_present: number })[];
+    return rows.map(commentPayload);
   }
 
   function commentOf(id: string, me: string, includeReported = false): CommentRow {
-    const row = /^\d+$/.test(id) ? db.query("SELECT * FROM comments WHERE id = ?").get(Number(id)) as CommentRow | null : null;
+    const number = /^\d+$/.test(id) ? Number(id) : NaN;
+    const row = Number.isSafeInteger(number)
+      ? db.query(`SELECT ${commentFields} FROM comments WHERE id = ?`).get(number) as (CommentRow & { photo_present: number }) | null
+      : null;
     if (!row || !isVisible(row.link_id, me) || hasBlocked(me, row.person)
         || (!includeReported && db.query("SELECT 1 FROM reports WHERE reporter = ? AND comment_id = ?").get(me, row.id))) {
       throw new NotFound("That comment was deleted.");
     }
-    return row;
+    return commentPayload(row);
   }
 
-  function commentBody(body: unknown): string {
+  function commentBody(body: unknown, hasPhoto = false): string {
     if (typeof body !== "string") throw new BadRequest("Write a comment first.");
     const clean = clipText(body, 1000);
-    if (!clean) throw new BadRequest("Write a comment first.");
-    accounts.screen(clean, "comment");
+    if (!clean && !hasPhoto) throw new BadRequest("Write a comment first.");
+    if (clean) accounts.screen(clean, "comment");
     return clean;
+  }
+
+  async function readComment(req: Request) {
+    if (!/^multipart\/form-data(?:\s*;|$)/i.test(req.headers.get("content-type") ?? "")) {
+      return { body: commentBody((await readJson(req)).body) };
+    }
+    const form = await req.formData().catch(() => { throw new BadRequest("Couldn't read the photo upload."); });
+    const photo = form.get("photo");
+    if (!(photo instanceof File) || form.getAll("photo").length !== 1 || form.getAll("body").length > 1) {
+      throw new BadRequest("Attach one photo.");
+    }
+    if (photo.size > MAX_PHOTO_BYTES) throw new TooLarge("That photo is too big.");
+    const body = commentBody(form.get("body") ?? "", true);
+    const bytes = new Uint8Array(await photo.arrayBuffer());
+    return { body, photo: { bytes, type: validatePhoto(bytes) } };
   }
 
   /** One link as `me` sees it (see getState). Callers check it's visible to them first. */
@@ -904,7 +929,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         }
         const rows = db.query(`SELECT * FROM (
           SELECT 'comment' AS kind, c.link_id, c.person, c.created_at AS at,
-            c.id AS comment_id, substr(c.body, 1, 120) AS snippet, NULL AS emoji, c.id AS sort_id
+            c.id AS comment_id, COALESCE(NULLIF(substr(c.body, 1, 120), ''), 'Photo') AS snippet, NULL AS emoji, c.id AS sort_id
           FROM comments c JOIN links ON links.id = c.link_id
           WHERE ${VISIBLE} AND c.person != ?1
             AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = ?1 AND blocked = c.person)
@@ -1215,15 +1240,17 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       GET: route<WithId>((req, me) => json({ comments: commentsFor(linkId(req, me), me) })),
       POST: route<WithId>(async (req, me) => {
         const id = linkId(req, me);
-        const body = commentBody((await readJson(req)).body);
+        const { body, photo } = await readComment(req);
         const comment = asUser(me, () => {
           stillSees(id, me);
           const at = now();
           const { lastInsertRowid } = db.run("INSERT INTO comments (link_id, person, body, created_at) VALUES (?, ?, ?, ?)", [id, me, body, at]);
+          if (photo) db.run("INSERT INTO comment_photos (comment_id, type, bytes) VALUES (?, ?, ?)", [lastInsertRowid, photo.type, photo.bytes]);
           // Replying means they've seen it. No "saw your link" push: the comment alert covers it.
           const nowSeen = db.run("INSERT OR IGNORE INTO seen (link_id, person, seen_at) VALUES (?, ?, ?)", [id, me, at]).changes > 0;
           if (nowSeen) recordSenderCatchUp(id, me);
-          const row = db.query("SELECT * FROM comments WHERE id = ?").get(lastInsertRowid) as CommentRow;
+          const row: CommentRow = { id: Number(lastInsertRowid), link_id: id, person: me, body, created_at: at, edited_at: null,
+            ...(photo ? { has_photo: true } : {}) };
           return { row, leftToWatch: nowSeen && (db.query("SELECT added_by FROM links WHERE id = ?").get(id) as { added_by: string }).added_by !== me };
         });
         if (comment.leftToWatch) push.badges([me]);
@@ -1233,11 +1260,11 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     },
     "/api/comments/:id": {
       PATCH: route<WithId>(async (req, me) => {
-        const body = commentBody((await readJson(req)).body);
+        const { body } = await readJson(req);
         const comment = asUser(me, () => {
           const row = commentOf(req.params.id, me);
           if (row.person !== me) throw new AuthError("Only the author can change a comment.", 403);
-          db.run("UPDATE comments SET body = ?, edited_at = ? WHERE id = ?", [body, now(), row.id]);
+          db.run("UPDATE comments SET body = ?, edited_at = ? WHERE id = ?", [commentBody(body, row.has_photo), now(), row.id]);
           return commentOf(req.params.id, me);
         });
         return json({ comment });
@@ -1247,6 +1274,16 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         if (row.person !== me) throw new AuthError("Only the author can delete a comment.", 403);
         db.run("DELETE FROM comments WHERE id = ?", [row.id]);
         return json({ ok: true });
+      }),
+    },
+    "/api/comments/:id/photo": {
+      GET: route<WithId>((req, me) => {
+        const comment = commentOf(req.params.id, me);
+        const photo = db.query("SELECT type, bytes FROM comment_photos WHERE comment_id = ?").get(comment.id) as
+          { type: string; bytes: Uint8Array<ArrayBuffer> } | null;
+        if (!photo) throw new NotFound("No photo on that comment.");
+        return new Response(photo.bytes, { headers: { "Content-Type": photo.type, "Cache-Control": "private, no-store",
+          "Content-Security-Policy": "default-src 'none'; sandbox", "X-Content-Type-Options": "nosniff" } });
       }),
     },
     "/api/links/:id/favorite": {
@@ -1391,7 +1428,7 @@ export function startServer(config: Config, opts: AppOptions = {}) {
     // Outlast Caddy's 2m upstream keep-alive and URLSession reuse: an expired connection
     // loses non-idempotent requests (502 through Caddy, "connection lost" directly).
     idleTimeout: 255,
-    // JSON bodies stop at readJson's 64 KB; only PUT /api/me/photo takes more.
+    // JSON bodies stop at readJson's 64 KB; photo uploads can take more.
     maxRequestBodySize: MAX_PHOTO_BYTES + 65536,
     routes: app.routes,
     fetch: app.fallback,

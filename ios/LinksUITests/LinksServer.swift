@@ -95,10 +95,12 @@ struct LinksServer: Sendable {
         let person: String
         let body: String
         let editedAt: Double?
+        let hasPhoto: Bool?
 
         enum CodingKeys: String, CodingKey {
             case id, person, body
             case editedAt = "edited_at"
+            case hasPhoto = "has_photo"
         }
     }
 
@@ -115,6 +117,21 @@ struct LinksServer: Sendable {
 
     func editComment(_ id: Int, body: String, as token: String) throws {
         _ = try send("PATCH", "api/comments/\(id)", json: ["body": body], as: token)
+    }
+
+    func addCommentPhoto(_ linkID: Int, as token: String) throws -> Comment {
+        let boundary = UUID().uuidString
+        let path = "api/links/\(linkID)/comments"
+        var upload = request("POST", path, json: nil, as: token)
+        upload.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"comment.png\"\r\nContent-Type: image/png\r\n\r\n".utf8)
+        body.append(Self.photo)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        upload.httpBody = body
+        let (data, status) = try load(upload)
+        guard status == 201 else { throw Failure(description: "POST /\(path): \(status) \(String(decoding: data, as: UTF8.self))") }
+        struct Envelope: Decodable { let comment: Comment }
+        return try JSONDecoder().decode(Envelope.self, from: data).comment
     }
 
     /// `groupID` nil sends it to the default chat, as the app did before chats.
@@ -200,10 +217,12 @@ struct LinksServer: Sendable {
     }
 
     /// A 1x1 PNG as whoever's token asks's profile photo.
+    private static let photo = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
+
     func setPhoto(as token: String) throws {
         var upload = request("PUT", "api/me/photo", json: nil, as: token)
         upload.setValue("image/png", forHTTPHeaderField: "Content-Type")
-        upload.httpBody = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+        upload.httpBody = Self.photo
         let (data, status) = try load(upload)
         guard status == 200 else { throw Failure(description: "PUT /api/me/photo: \(status) \(String(decoding: data, as: UTF8.self))") }
     }

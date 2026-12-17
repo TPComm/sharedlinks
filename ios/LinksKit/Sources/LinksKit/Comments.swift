@@ -7,19 +7,22 @@ public struct LinkComment: Codable, Sendable, Hashable, Identifiable {
     public let body: String
     public let createdAt: Date
     public let editedAt: Date?
+    private let photoAttached: Bool?
+    public var hasPhoto: Bool { photoAttached == true }
 
     enum CodingKeys: String, CodingKey {
         case id, person, body
         case linkID = "link_id"
         case createdAt = "created_at"
         case editedAt = "edited_at"
+        case photoAttached = "has_photo"
     }
 
     public static let bodyLimit = 1_000
 
-    public static func isValidBody(_ body: String) -> Bool {
+    public static func isValidBody(_ body: String, hasPhoto: Bool = false) -> Bool {
         let clean = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !clean.isEmpty && clean.unicodeScalars.count <= bodyLimit
+        return (hasPhoto || !clean.isEmpty) && clean.unicodeScalars.count <= bodyLimit
     }
 }
 

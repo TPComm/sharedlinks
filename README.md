@@ -63,7 +63,8 @@ membership change. Browsing a match does not mark it seen.
 Each link's page also has a comment thread: read and reply below the reactions and receipts,
 edit or delete your own comments, or report someone else's. Commenting marks the link seen. The list shows comment counts and
 highlights new replies; read positions stay on this device, separate for each account. The
-sender's original note stays separate from the conversation.
+sender's original note stays separate from the conversation. Tap the photo button beside the
+comment field to attach a photo, with or without a caption. Only people in the chat can see it.
 
 Star a link on its page or in its row's long-press menu. **Favorites** shows your starred links,
 newest stars first, and Search can narrow to them. Stars are private and never send notifications.
@@ -447,8 +448,9 @@ API endpoints except sign-in need `Authorization: Bearer <session token>`; pages
 | POST / PUT | `/api/links/:id/react` | `{emoji}`: one standard Unicode emoji sequence (up to 64 UTF-8 bytes); `null` removes. Invalid values return 400 without changing the reaction. Use `PUT` for custom emoji so older servers reject the request instead of clearing the reaction |
 | POST | `/api/links/:id/refresh` | `{}` → `{link}`; fetch the preview again immediately, unless already pending |
 | PATCH / DELETE | `/api/links/:id` | `{note}` (sender only) / –; 403 if the sender blocked you |
-| GET/POST | `/api/links/:id/comments` | Chat members only. GET → `{comments}` oldest first (ties by id); POST `{body}` (nonempty text, trimmed and clipped to 1000 Unicode characters) → 201 `{comment}`, and marks the link seen for the commenter. Comments are `{id, link_id, person, body, created_at, edited_at}`; blocked authors and reported comments are hidden for the reader |
-| PATCH/DELETE | `/api/comments/:id` | Author only, while still in the chat. PATCH `{body}` → `{comment}` (sets `edited_at`); DELETE → `{ok:true}`. Deleting a link or account cascades its comments |
+| GET/POST | `/api/links/:id/comments` | Chat members only. GET → `{comments}` oldest first (ties by id). POST JSON `{body}` for nonempty text, or multipart form data with one `photo` (JPEG or PNG, up to 2 MB and 4096px per side) and optional text `body`. Text is trimmed and clipped to 1000 Unicode characters. POST → 201 `{comment}` and marks the link seen for the commenter. Comments are `{id, link_id, person, body, created_at, edited_at}` plus `has_photo: true` when attached; blocked authors and reported comments are hidden for the reader |
+| PATCH/DELETE | `/api/comments/:id` | Author only, while still in the chat. PATCH `{body}` → `{comment}` (sets `edited_at`; caption may be empty if there is a photo). DELETE → `{ok:true}`. Deleting a comment, link or account cascades its comment photos |
+| GET | `/api/comments/:id/photo` | Returns the attached image bytes. Requires a signed-in current member who can see the comment; not publicly shareable or cacheable |
 | POST | `/api/reports` | `{link_id \| comment_id \| user_id, reason, details?}`; reason is `spam`, `offensive`, `harassment` or `other` → 201 |
 | POST | `/api/blocks` | `{user_id}` → `{blocked}` |
 | DELETE | `/api/blocks/:user_id` | unblock (URL-encode the id) → `{blocked}` |
