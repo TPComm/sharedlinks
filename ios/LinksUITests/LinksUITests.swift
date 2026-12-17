@@ -846,6 +846,20 @@ final class LinksUITests: XCTestCase {
         // The sheet stays, with what was typed, so it can be fixed and sent again.
         XCTAssert(text.waitForExistence(timeout: 2), "the New Link sheet closed")
         XCTAssertEqual(text.value as? String, "example.com")
+        app.navigationBars["New Link"].buttons["Cancel"].tap()
+
+        app.buttons["account"].tap()
+        let drafts = app.descendants(matching: .any)["profile.drafts"].firstMatch
+        for _ in 0..<6 where !(drafts.exists && drafts.isHittable) { app.swipeUp() }
+        XCTAssert(drafts.isHittable)
+        drafts.tap()
+        XCTAssert(app.navigationBars["Drafts"].waitForExistence(timeout: 5))
+        let draft = app.staticTexts.matching(identifier: "draft.url")
+            .matching(NSPredicate(format: "label CONTAINS %@", "example.com")).firstMatch
+        XCTAssert(draft.waitForExistence(timeout: 5))
+        draft.swipeLeft()
+        app.buttons["Delete"].tap()
+        XCTAssert(draft.waitForNonExistence(timeout: 5))
     }
 
     func testReactingAndEditingTheNote() throws {

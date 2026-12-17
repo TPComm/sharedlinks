@@ -8,6 +8,7 @@ struct AddLinkSheet: View {
     @State private var note = ""
     @State private var sending = false
     @State private var failure: String?
+    @State private var draftSaved = false
     @State private var inviting = false
     /// The chat it goes to: the one the lists show, else the default chat.
     @State private var groupID: Int?
@@ -76,6 +77,11 @@ struct AddLinkSheet: View {
                         .accessibilityIdentifier("addLink.chat")
                     }
                 }
+                if draftSaved {
+                    Section {
+                        Label("Saved in Profile → Drafts.", systemImage: "tray")
+                    }
+                }
             }
             .navigationTitle("New Link")
             .navigationBarTitleDisplayMode(.inline)
@@ -100,6 +106,9 @@ struct AddLinkSheet: View {
                                     // Not dismiss(): send() also switches to Sent, and a dismiss in that
                                     // same update can be dropped, leaving the sheet open.
                                     model.showAddSheet = false
+                                } catch let error as ShareSendFailure {
+                                    draftSaved = error.savedDraft
+                                    failure = error.localizedDescription
                                 } catch {
                                     failure = error.localizedDescription
                                 }

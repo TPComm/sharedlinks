@@ -171,6 +171,10 @@ struct ProfileSheet: View {
                         Label("Links Wrapped", systemImage: "sparkles.rectangle.stack")
                     }
                     .accessibilityIdentifier("profile.wrapped")
+                    NavigationLink { ShareDraftsView() } label: {
+                        Label("Drafts", systemImage: "tray")
+                    }
+                    .accessibilityIdentifier("profile.drafts")
                 }
                 Section("Help") {
                     if let support = LinksConfig.supportURL {
