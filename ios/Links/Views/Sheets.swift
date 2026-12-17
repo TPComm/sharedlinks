@@ -125,6 +125,96 @@ struct AddLinkSheet: View {
     }
 }
 
+struct SendToChatButton: View {
+    @Environment(AppModel.self) private var model
+    let link: SharedLink
+    @Binding var isPresented: Bool
+
+    var body: some View {
+        if !model.inbox.destinations(for: link).isEmpty {
+            Button("Send to Chat…", systemImage: "arrowshape.turn.up.right") { isPresented = true }
+        }
+    }
+}
+
+struct SendToChatSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let link: SharedLink
+    @State private var groupID: Int?
+    @State private var note = ""
+    @State private var sending = false
+    @State private var failure: String?
+
+    private var destinations: [LinkGroup] { model.inbox.destinations(for: link) }
+    private var destination: LinkGroup? { destinations.first { $0.id == groupID } }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !destinations.isEmpty {
+                    Picker("To", selection: $groupID) {
+                        Text("Choose a chat").tag(nil as Int?)
+                        ForEach(destinations) { group in
+                            Text(model.inbox.destinationTitle(of: group)).tag(Int?.some(group.id))
+                        }
+                    }
+                    .accessibilityIdentifier("sendToChat.chat")
+                } else {
+                    Text("There are no other chats to send this link to.")
+                }
+                TextField("Add a note (optional)", text: $note, axis: .vertical)
+                    .lineLimit(1...5)
+                    .accessibilityIdentifier("sendToChat.note")
+            }
+            .disabled(sending)
+            .navigationTitle("Send to Chat")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                        .disabled(sending)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if sending {
+                        ProgressView().accessibilityLabel("Sending")
+                    } else {
+                        Button("Send", action: send)
+                            .disabled(destination == nil)
+                            .accessibilityIdentifier("sendToChat.send")
+                    }
+                }
+            }
+            .failureAlert($failure)
+        }
+        .interactiveDismissDisabled(sending)
+        .presentationDetents([.medium, .large])
+        .onChange(of: destinations.map(\.id)) { _, _ in
+            if destination == nil { groupID = nil }
+        }
+    }
+
+    private func send() {
+        guard let destination else { return }
+        sending = true
+        Task {
+            do {
+                try await model.send(link.url.absoluteString, note: note, groupID: destination.id, stayInPlace: true)
+                dismiss()
+            } catch {
+                failure = error.localizedDescription
+            }
+            sending = false
+        }
+    }
+}
+
+private extension InboxState {
+    func destinations(for link: SharedLink) -> [LinkGroup] {
+        groups.filter { $0.id != link.groupID }
+    }
+}
+
 /// Shown after the first sign-in when the database has people from before accounts existed.
 struct ClaimSheet: View {
     @Environment(AppModel.self) private var model

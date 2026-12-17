@@ -6,6 +6,7 @@ import SwiftUI
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
     case walletInvitePass, queueSortAndFilter, commentPhotos
+    case sendToChat
 
     var id: String { rawValue }
 
@@ -81,6 +82,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .commentPhotos:
             Page(symbol: "photo", title: "Add Photos to Comments",
                  body: "Tap the photo button next to the comment field to add a photo, with or without a caption. Only people in the chat can see it.",
+                 action: nil)
+        case .sendToChat:
+            Page(symbol: "arrowshape.turn.up.right", title: "Send Links to Another Chat",
+                 body: "Long-press a link or open More on its page, then tap Send to Chat. Pick another chat and add a new note if you like.",
                  action: nil)
         }
     }

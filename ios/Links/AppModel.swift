@@ -882,14 +882,14 @@ final class AppModel {
         }
     }
 
-    /// `add` without the app-wide alert, for the New Link sheet: RootView's alert would close
+    /// `add` without the app-wide alert, for compose sheets: RootView's alert would close
     /// the sheet and lose what was typed, so the sheet shows the error over itself.
     /// `groupID` is the chat it goes to; `nil` lets the server pick the default one.
-    func send(_ text: String, note: String = "", groupID: Int? = nil) async throws {
+    func send(_ text: String, note: String = "", groupID: Int? = nil, stayInPlace: Bool = false) async throws {
         let result = try await client.add(text, note: note, groupID: groupID)
         patch(result.link)
         // Sent to a chat other than the one the lists show: show that one, so the link is there.
-        if let chat, result.link.groupID != chat { self.chat = result.link.groupID }
+        if !stayInPlace, let chat, result.link.groupID != chat { self.chat = result.link.groupID }
         if result.duplicate {
             let link = result.link
             toast = inbox.isMine(link)
@@ -897,7 +897,7 @@ final class AppModel {
                 : "Already here: \(inbox.name(of: link.addedBy)) sent it \(LinkFormat.ago(link.addedAt).lowercased())"
         } else {
             toast = "Sent"
-            if tab != .search { tab = .sent }
+            if !stayInPlace, tab != .search { tab = .sent }
             fastPollUntil = .now.addingTimeInterval(15)
             let state = inbox, session = sessionID
             Task {
