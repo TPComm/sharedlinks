@@ -14,14 +14,26 @@ final class LinkThread {
     var draftPhoto: Data?
     var loadingPhoto = false
     var editing: LinkComment?
+    var editDraft = ""
     var deleting: LinkComment?
     var reporting: LinkComment?
     private var reload = false
 
-    var body: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var activeDraft: String {
+        get { editing == nil ? draft : editDraft }
+        set {
+            if editing == nil {
+                draft = newValue
+            } else {
+                editDraft = newValue
+            }
+        }
+    }
+
+    var body: String { activeDraft.trimmingCharacters(in: .whitespacesAndNewlines) }
     var canSend: Bool {
         !saving && !loadingPhoto && loaded
-            && LinkComment.isValidBody(draft, hasPhoto: editing?.hasPhoto ?? (draftPhoto != nil))
+            && LinkComment.isValidBody(activeDraft, hasPhoto: editing?.hasPhoto ?? (draftPhoto != nil))
     }
 
     func load(_ linkID: Int, model: AppModel) async {
@@ -54,9 +66,12 @@ final class LinkThread {
         do {
             try await model.saveComment(linkID, comment: editedComment, body: body,
                                         photo: editedComment == nil ? draftPhoto : nil)
-            draft = ""
-            if editedComment == nil { draftPhoto = nil }
-            editing = nil
+            if editedComment == nil {
+                draft = ""
+                draftPhoto = nil
+            } else {
+                cancelEditing()
+            }
         } catch {
             saveError = error.localizedDescription
         }
@@ -79,9 +94,14 @@ final class LinkThread {
         await load(comment.linkID, model: model)
     }
 
+    func startEditing(_ comment: LinkComment) {
+        editing = comment
+        editDraft = comment.body
+    }
+
     func cancelEditing() {
         editing = nil
-        draft = ""
+        editDraft = ""
     }
 
     func report(_ comment: LinkComment, reason: ReportReason, model: AppModel) async {
@@ -164,7 +184,7 @@ struct CommentThreadView: View {
                 if !comment.body.isEmpty { Text(comment.body).textSelection(.enabled) }
                 if mine {
                     HStack(spacing: 20) {
-                        Button("Edit") { thread.editing = comment; thread.draft = comment.body }
+                        Button("Edit") { thread.startEditing(comment) }
                             .accessibilityIdentifier("comment.edit.\(comment.id)")
                         Button("Delete", role: .destructive) { thread.deleting = comment }
                             .accessibilityIdentifier("comment.delete.\(comment.id)")
@@ -282,7 +302,7 @@ struct CommentComposer: View {
                     .disabled(!thread.loaded || thread.saving || thread.loadingPhoto)
                     .accessibilityIdentifier("comments.attachPhoto")
                 }
-                TextField("Add a comment…", text: $thread.draft, axis: .vertical)
+                TextField("Add a comment…", text: $thread.activeDraft, axis: .vertical)
                     .lineLimit(1...5)
                     .padding(10)
                     .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 18))
@@ -297,7 +317,7 @@ struct CommentComposer: View {
                 .disabled(!thread.canSend)
                 .accessibilityIdentifier("comments.send")
             }
-            if !thread.draft.isEmpty {
+            if !thread.activeDraft.isEmpty {
                 Text("\(thread.body.unicodeScalars.count)/\(LinkComment.bodyLimit)")
                     .font(.caption2).monospacedDigit()
                     .foregroundStyle(thread.body.unicodeScalars.count > LinkComment.bodyLimit ? .red : .secondary)
