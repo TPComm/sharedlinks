@@ -21,6 +21,9 @@ Sign-in is [WorkOS AuthKit](https://workos.com/docs/authkit). Anyone can create 
 | **In the app** | **+** opens a sheet with the system Paste button (no "Allow Paste" prompt). Drag a link from Safari onto the list (iPad, iPhone). |
 | **Sharing out** | Long-press or swipe a row, or Share on a link's page: the system share sheet sends the link's public `/l/` page (the original URL on servers without one), with the thumbnail as the preview. Opening an `/l/` link in the app shows that link's page when it's in your inbox. |
 
+If a send fails, Links saves the URL, note and chat on this device. Open **Profile → Drafts**
+to retry, or swipe left to delete a draft. Drafts never send automatically.
+
 An invite starts a private one-to-one chat with the inviter. Once a friend joins, you can add
 them to an ordinary group or start a new group with them; people who share a group also get
 one-to-one chats. Everyone is a legacy chat: its existing members can still use it, but nobody

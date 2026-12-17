@@ -40,9 +40,11 @@ struct ShareComposeView: View {
         switch model.phase {
         case .loading:
             ProgressView()
-        case .signedOut:
+        case .signedOut(let draftSaved):
             ContentUnavailableView("Sign In to Links", systemImage: "person.crop.circle.badge.exclamationmark",
-                                   description: Text("Open the Links app and sign in, then share again."))
+                                   description: draftSaved
+                                   ? Text("Open Links and sign in, then go to Profile → Drafts to retry.")
+                                   : Text("Open the Links app and sign in, then share again."))
         case .noLink:
             ContentUnavailableView("No Link Found", systemImage: "link",
                                    description: Text("There's no web link in what you shared."))

@@ -35,11 +35,13 @@ struct SaveLinkIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
-        guard SessionStore.isSignedIn else {
+        let client = APIClient()
+        guard client.token != nil else {
             throw IntentError.message("Open Links and sign in first.")
         }
+        let drafts = ShareDraftStore(accountID: SessionStore.currentUser?.id ?? InboxSnapshot.load()?.me, token: client.token)
         do {
-            let result = try await APIClient().add(link, note: note ?? "", groupID: chat?.id)
+            let result = try await drafts.send(link, note: note ?? "", groupID: chat?.id, using: client)
             InboxSnapshot.update { state in
                 if !state.links.contains(where: { $0.id == result.link.id }) { state.links.insert(result.link, at: 0) }
             }
@@ -54,6 +56,8 @@ struct SaveLinkIntent: AppIntent {
                 }
             }
             return .result(value: result.link.url.absoluteString, dialog: "Sent to Links.")
+        } catch let failure as ShareSendFailure where failure.savedDraft {
+            throw IntentError.message("\(failure.localizedDescription) Saved in Profile → Drafts.")
         } catch {
             throw IntentError.message(error.localizedDescription)
         }
