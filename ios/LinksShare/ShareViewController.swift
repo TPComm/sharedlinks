@@ -54,6 +54,7 @@ final class ShareModel {
 
     var groups: [LinkGroup] { snapshot?.groups ?? [] }
     private var practiceFinished = false
+    private var savedDraft: ShareDraft?
 
     /// A real send that has chats to choose from but none picked yet.
     var needsChat: Bool { groupID == nil && !groups.isEmpty && phase != .practice && phase != .practiceSent }
@@ -139,7 +140,9 @@ final class ShareModel {
         let client = APIClient()
         let drafts = ShareDraftStore(accountID: SessionStore.currentUser?.id ?? snapshot?.me, token: client.token)
         do {
-            let result = try await drafts.send(url.absoluteString, note: note, groupID: groupID, using: client)
+            let result = try await drafts.send(url.absoluteString, note: note, groupID: groupID,
+                                               replacing: savedDraft, using: client)
+            savedDraft = nil
             InboxSnapshot.update { state in
                 if !state.links.contains(where: { $0.id == result.link.id }) { state.links.insert(result.link, at: 0) }
             }
@@ -157,6 +160,7 @@ final class ShareModel {
             try? await Task.sleep(for: .seconds(1.1))
             context?.completeRequest(returningItems: nil)
         } catch let failure as ShareSendFailure {
+            if let draft = failure.draft { savedDraft = draft }
             if failure.isSignedOut {
                 phase = .signedOut(draftSaved: failure.savedDraft)
             } else {

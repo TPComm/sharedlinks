@@ -2,7 +2,7 @@ import LinksKit
 import SwiftUI
 
 struct AddLinkSheet: View {
-    private struct Attempt: Equatable {
+    private struct Attempt {
         let text: String
         let note: String
         let groupID: Int?
@@ -14,7 +14,7 @@ struct AddLinkSheet: View {
     @State private var note = ""
     @State private var sending = false
     @State private var failure: String?
-    @State private var savedAttempt: Attempt?
+    @State private var savedDraft: ShareDraft?
     @State private var inviting = false
     /// The chat it goes to: the one the lists show, else the default chat.
     @State private var groupID: Int?
@@ -85,7 +85,7 @@ struct AddLinkSheet: View {
                         .accessibilityIdentifier("addLink.chat")
                     }
                 }
-                if savedAttempt == attempt {
+                if let savedDraft, savedDraft.text == text, savedDraft.note == note, savedDraft.groupID == groupID {
                     Section {
                         Label("Saved in Profile → Drafts.", systemImage: "tray")
                     }
@@ -111,12 +111,14 @@ struct AddLinkSheet: View {
                             sending = true
                             Task {
                                 do {
-                                    try await model.send(attempt.text, note: attempt.note, groupID: attempt.groupID)
+                                    try await model.send(attempt.text, note: attempt.note, groupID: attempt.groupID,
+                                                         replacing: savedDraft)
+                                    savedDraft = nil
                                     // Not dismiss(): send() also switches to Sent, and a dismiss in that
                                     // same update can be dropped, leaving the sheet open.
                                     model.showAddSheet = false
                                 } catch let error as ShareSendFailure {
-                                    savedAttempt = error.savedDraft ? attempt : nil
+                                    if let draft = error.draft { savedDraft = draft }
                                     failure = error.localizedDescription
                                 } catch {
                                     failure = error.localizedDescription
