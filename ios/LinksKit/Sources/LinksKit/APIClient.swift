@@ -233,10 +233,33 @@ public struct APIClient: Sendable {
         return result.comments
     }
 
-    public func addComment(_ linkID: Int, body: String) async throws -> LinkComment {
+    public func addComment(_ linkID: Int, body: String, photo: Data? = nil) async throws -> LinkComment {
         struct Envelope: Decodable { let comment: LinkComment }
-        let result: Envelope = try await send("POST", "api/links/\(linkID)/comments", json: ["body": body])
-        return result.comment
+        let path = "api/links/\(linkID)/comments"
+        guard let photo else {
+            let result: Envelope = try await send("POST", path, json: ["body": body])
+            return result.comment
+        }
+        let boundary = UUID().uuidString
+        var upload = request("POST", path)
+        upload.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        var payload = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"body\"\r\n\r\n\(body)\r\n".utf8)
+        payload.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"comment.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8))
+        payload.append(photo)
+        payload.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        upload.httpBody = payload
+        let (data, response) = try await perform(upload)
+        try check(response, data)
+        return try Self.decoder.decode(Envelope.self, from: data).comment
+    }
+
+    public func commentPhoto(_ id: Int) async throws -> Data {
+        var download = request("GET", "api/comments/\(id)/photo")
+        download.setValue("image/jpeg, image/png", forHTTPHeaderField: "Accept")
+        download.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await perform(download)
+        try check(response, data)
+        return data
     }
 
     public func editComment(_ id: Int, body: String) async throws -> LinkComment {

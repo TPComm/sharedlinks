@@ -646,6 +646,24 @@ describe("pushes", () => {
     await quiet();
   });
 
+  test("photo-only comments alert chat members without including the photo", async () => {
+    const { data } = await call("/api/links", { token: sam, body: { url: `${fakeOrigin.url.origin}/video?n=comment-photo` } });
+    await settle();
+    sent = [];
+    const body = new FormData();
+    body.set("photo", new Blob([PNG], { type: "image/png" }), "photo.png");
+    const made = await fetch(api + `/api/links/${data.link.id}/comments`, { method: "POST", body, headers: { Authorization: `Bearer ${sam}` } });
+    expect(made.status).toBe(201);
+    const { comment } = await made.json() as { comment: { id: number } };
+    await settle();
+    expect(sent.map((s) => s.token).sort()).toEqual([ALEX, KIM].sort());
+    expect(sent.find((s) => s.token === ALEX)!.body).toEqual({
+      aps: { alert: { title: "Sam", body: "commented\nPhoto" }, "thread-id": "links-inbox", sound: "default",
+        badge: app.push.toWatch("user_01ALEX") },
+      link_id: data.link.id, group_id: data.link.group_id, comment_id: comment.id,
+    });
+  });
+
   test("comment recipients respect chat membership, blocks, reports and mute", async () => {
     const chat = (await call("/api/groups", { token: sam, body: { name: "Replies", members: ["user_01ALEX", "user_01KIM"] } })).data.group;
     const link = (await call("/api/links", { token: sam, body: { url: `${fakeOrigin.url.origin}/video?n=comment-filters`, group_id: chat.id } })).data.link;

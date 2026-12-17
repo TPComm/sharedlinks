@@ -43,6 +43,15 @@ export function photoType(b: Uint8Array): string | null {
   return null;
 }
 
+export function validatePhoto(bytes: Uint8Array): string {
+  if (bytes.length > MAX_PHOTO_BYTES) throw new BadRequest("That photo is too big.");
+  const type = photoType(bytes);
+  const size = type && isComplete(bytes) ? imageSize(bytes) : null;
+  if (!type || !size) throw new BadRequest("That isn't a JPEG or PNG photo.");
+  if (size.width > MAX_PHOTO_SIDE || size.height > MAX_PHOTO_SIDE) throw new BadRequest("That photo is too big.");
+  return type;
+}
+
 export function cleanName(name: unknown): string {
   const cleaned = clip(name, 30);
   if (!cleaned) throw new BadRequest("Missing name.");
@@ -373,10 +382,7 @@ export class Accounts {
    * `write` runs the database change (the caller's asUser, so a deleted account gets no photo).
    */
   setPhoto(userId: string, bytes: Uint8Array, write: <T>(change: () => T) => T = (change) => change()) {
-    if (bytes.length > MAX_PHOTO_BYTES) throw new BadRequest("That photo is too big.");
-    const size = photoType(bytes) && isComplete(bytes) ? imageSize(bytes) : null;
-    if (!size) throw new BadRequest("That isn't a JPEG or PNG photo.");
-    if (size.width > MAX_PHOTO_SIDE || size.height > MAX_PHOTO_SIDE) throw new BadRequest("That photo is too big.");
+    validatePhoto(bytes);
     const token = randomBytes(24).toString("base64url");
     const path = this.photoPath(token);
     writeFileSync(`${path}.part`, bytes);

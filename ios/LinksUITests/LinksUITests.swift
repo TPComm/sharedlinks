@@ -655,6 +655,25 @@ final class LinksUITests: XCTestCase {
         XCTAssertFalse(app.buttons["comment.edit.\(comment.id)"].exists)
     }
 
+    func testOpensACommentPhotoAtFullSize() throws {
+        let link = try seed(by: server.friend)
+        let comment = try server.addCommentPhoto(link.id, as: server.friend)
+        XCTAssertEqual(comment.hasPhoto, true)
+        launch()
+        waitForRow(link, in: "toWatch").tap()
+        let page = page(link)
+        XCTAssert(page.waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["comments.attachPhoto"].waitForExistence(timeout: 10))
+        let photo = app.buttons["comment.photo.\(comment.id)"]
+        XCTAssert(photo.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !photo.isHittable { page.swipeUp() }
+        photo.tap()
+        let fullPhoto = app.images["comment.photo.fullSize"]
+        XCTAssert(fullPhoto.waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssert(fullPhoto.waitForNonExistence(timeout: 5))
+    }
+
     func testCommentThreadCRUDAndUnreadState() throws {
         let note = "Sender note stays separate \(shortID())"
         let link = try seed(by: server.friend, note: note)
@@ -687,6 +706,7 @@ final class LinksUITests: XCTestCase {
         for _ in 0..<4 where !edit.isHittable { page.swipeUp() }
         XCTAssert(edit.waitForExistence(timeout: 10))
         edit.tap()
+        XCTAssertFalse(app.buttons["comments.attachPhoto"].exists)
         field.tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "I watched it twice".count))
         type("Even better the second time", into: field)
@@ -697,6 +717,7 @@ final class LinksUITests: XCTestCase {
             }
         }
         XCTAssertEqual(try server.state(as: server.me).link(link.id)?.note, note)
+        XCTAssert(app.buttons["comments.attachPhoto"].waitForExistence(timeout: 5))
         let delete = app.buttons["comment.delete.\(posted.id)"]
         for _ in 0..<3 where !delete.isHittable { page.swipeUp() }
         delete.tap()

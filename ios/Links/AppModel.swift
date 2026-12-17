@@ -681,12 +681,24 @@ final class AppModel {
         }
     }
 
-    func saveComment(_ linkID: Int, comment: LinkComment?, body: String) async throws {
+    func loadCommentPhoto(_ id: Int) async throws -> Data {
+        let session = sessionID
+        do {
+            let photo = try await client.commentPhoto(id)
+            guard session == sessionID else { throw CancellationError() }
+            return photo
+        } catch APIError.signedOut {
+            if session == sessionID { endSession() }
+            throw APIError.signedOut
+        }
+    }
+
+    func saveComment(_ linkID: Int, comment: LinkComment?, body: String, photo: Data?) async throws {
         try await changeComment {
             if let comment {
                 _ = try await self.client.editComment(comment.id, body: body)
             } else {
-                _ = try await self.client.addComment(linkID, body: body)
+                _ = try await self.client.addComment(linkID, body: body, photo: photo)
             }
         }
     }

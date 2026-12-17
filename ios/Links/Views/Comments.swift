@@ -1,4 +1,5 @@
 import LinksKit
+import PhotosUI
 import SwiftUI
 
 @MainActor @Observable
@@ -10,13 +11,18 @@ final class LinkThread {
     var loadError: String?
     var saveError: String?
     var draft = ""
+    var draftPhoto: Data?
+    var loadingPhoto = false
     var editing: LinkComment?
     var deleting: LinkComment?
     var reporting: LinkComment?
     private var reload = false
 
     var body: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var canSend: Bool { !saving && loaded && LinkComment.isValidBody(draft) }
+    var canSend: Bool {
+        !saving && !loadingPhoto && loaded
+            && LinkComment.isValidBody(draft, hasPhoto: editing?.hasPhoto ?? (draftPhoto != nil))
+    }
 
     func load(_ linkID: Int, model: AppModel) async {
         guard !saving else { return }
@@ -44,9 +50,12 @@ final class LinkThread {
         guard canSend else { return }
         saving = true
         saveError = nil
+        let editedComment = editing
         do {
-            try await model.saveComment(linkID, comment: editing, body: body)
+            try await model.saveComment(linkID, comment: editedComment, body: body,
+                                        photo: editedComment == nil ? draftPhoto : nil)
             draft = ""
+            if editedComment == nil { draftPhoto = nil }
             editing = nil
         } catch {
             saveError = error.localizedDescription
@@ -149,7 +158,10 @@ struct CommentThreadView: View {
                     Text("\(LinkFormat.ago(comment.createdAt))\(comment.editedAt == nil ? "" : " · Edited")")
                 }
                 .font(.caption).foregroundStyle(.secondary)
-                Text(comment.body).textSelection(.enabled)
+                if comment.hasPhoto && thread.loadError == nil {
+                    CommentPhotoView(commentID: comment.id)
+                }
+                if !comment.body.isEmpty { Text(comment.body).textSelection(.enabled) }
                 if mine {
                     HStack(spacing: 20) {
                         Button("Edit") { thread.editing = comment; thread.draft = comment.body }
@@ -157,7 +169,7 @@ struct CommentThreadView: View {
                         Button("Delete", role: .destructive) { thread.deleting = comment }
                             .accessibilityIdentifier("comment.delete.\(comment.id)")
                     }
-                    .font(.caption).disabled(thread.saving)
+                    .font(.caption).disabled(thread.saving || thread.loadingPhoto)
                 } else {
                     Button("Report…") { thread.reporting = comment }
                         .font(.caption).disabled(thread.saving)
@@ -174,8 +186,63 @@ struct CommentThreadView: View {
     }
 }
 
+private struct CommentPhotoView: View {
+    @Environment(AppModel.self) private var model
+    @State private var image: UIImage?
+    @State private var failed = false
+    @State private var attempt = 0
+    @State private var showingFullPhoto = false
+    let commentID: Int
+
+    var body: some View {
+        Group {
+            if let image {
+                Button { showingFullPhoto = true } label: {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .frame(maxHeight: 220)
+                        .clipShape(.rect(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("View Comment Photo")
+                .accessibilityIdentifier("comment.photo.\(commentID)")
+                .sheet(isPresented: $showingFullPhoto) {
+                    NavigationStack {
+                        Image(uiImage: image).resizable().scaledToFit()
+                            .accessibilityLabel("Comment Photo")
+                            .accessibilityIdentifier("comment.photo.fullSize")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Done") { showingFullPhoto = false }
+                                }
+                            }
+                    }
+                }
+            } else if failed {
+                Button("Try Loading Photo Again") { attempt += 1 }
+                    .font(.caption)
+            } else {
+                ProgressView("Loading photo…").font(.caption)
+            }
+        }
+        .task(id: attempt) {
+            guard image == nil else { return }
+            failed = false
+            do {
+                let data = try await model.loadCommentPhoto(commentID)
+                try Task.checkCancellation()
+                image = UIImage(data: data)
+                failed = image == nil
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+}
+
 struct CommentComposer: View {
     @Environment(AppModel.self) private var model
+    @State private var pickedPhoto: PhotosPickerItem?
     @Bindable var thread: LinkThread
     let linkID: Int
 
@@ -192,7 +259,29 @@ struct CommentComposer: View {
                 Text(error).font(.caption).foregroundStyle(.red)
                     .accessibilityIdentifier("comments.saveError")
             }
+            if thread.editing == nil {
+                if thread.loadingPhoto {
+                    ProgressView("Preparing photo…").font(.caption)
+                } else if let photo = thread.draftPhoto, let image = UIImage(data: photo) {
+                    HStack {
+                        Image(uiImage: image).resizable().scaledToFit()
+                            .frame(width: 72, height: 60)
+                            .accessibilityLabel("Attached Photo")
+                        Button("Remove Photo", systemImage: "xmark.circle.fill") { thread.draftPhoto = nil }
+                            .labelStyle(.iconOnly)
+                            .disabled(thread.saving)
+                    }
+                }
+            }
             HStack(alignment: .bottom, spacing: 10) {
+                if thread.editing == nil {
+                    PhotosPicker(selection: $pickedPhoto, matching: .images) {
+                        Label("Attach Photo", systemImage: "photo").labelStyle(.iconOnly)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .disabled(!thread.loaded || thread.saving || thread.loadingPhoto)
+                    .accessibilityIdentifier("comments.attachPhoto")
+                }
                 TextField("Add a comment…", text: $thread.draft, axis: .vertical)
                     .lineLimit(1...5)
                     .padding(10)
@@ -218,5 +307,26 @@ struct CommentComposer: View {
         }
         .padding(.horizontal, 20).padding(.vertical, 10)
         .background(.bar)
+        .task(id: pickedPhoto) {
+            guard let pickedPhoto else { return }
+            thread.loadingPhoto = true
+            thread.saveError = nil
+            defer {
+                thread.loadingPhoto = false
+                self.pickedPhoto = nil
+            }
+            do {
+                guard let data = try await pickedPhoto.loadTransferable(type: Data.self),
+                      let jpeg = await Task.detached(priority: .userInitiated, operation: {
+                          CommentPhoto.jpeg(from: data)
+                      }).value else {
+                    throw APIError.server("That photo couldn't be opened. Try another one.")
+                }
+                try Task.checkCancellation()
+                thread.draftPhoto = jpeg
+            } catch {
+                if !Task.isCancelled { thread.saveError = error.localizedDescription }
+            }
+        }
     }
 }

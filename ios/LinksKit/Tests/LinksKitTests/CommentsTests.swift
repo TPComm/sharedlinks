@@ -8,6 +8,8 @@ struct CommentsTests {
 
     @Test func validatesTheSameUnicodeCodePointLimitAsTheServer() {
         #expect(!LinkComment.isValidBody(" \n\t "))
+        #expect(LinkComment.isValidBody(" \n\t ", hasPhoto: true))
+        #expect(!LinkComment.isValidBody(String(repeating: "🙂", count: 1_001), hasPhoto: true))
         #expect(LinkComment.isValidBody(" \nHello\n "))
         #expect(LinkComment.isValidBody(String(repeating: "🙂", count: 1_000)))
         #expect(!LinkComment.isValidBody(String(repeating: "🙂", count: 1_001)))
@@ -20,6 +22,7 @@ struct CommentsTests {
         #expect(comment.body == "Watch that ending!")
         #expect(comment.createdAt == Date(timeIntervalSince1970: 1794525800.25))
         #expect(comment.editedAt == nil)
+        #expect(!comment.hasPhoto)
         let edited = try Fixture.decode(LinkComment.self, Self.comment.replacingOccurrences(of: "null", with: "1794525900"))
         #expect(edited.editedAt == Date(timeIntervalSince1970: 1794525900))
         #expect(try APIClient.decoder.decode(LinkComment.self, from: APIClient.encoder.encode(edited)) == edited)
@@ -95,6 +98,35 @@ struct CommentsTests {
     @Test func commentErrorsAreNotTreatedAsEmptyThreads() async throws {
         let server = StubServer(always: .json(#"{"error":"No access"}"#, status: 403))
         await #expect(throws: APIError.server("No access")) { try await server.client().comments(7) }
+    }
+
+    @Test func uploadsAndDownloadsCommentPhotosWithAuthentication() async throws {
+        let bytes = Data([0xff, 0xd8, 0xff, 0xd9])
+        let comment = String(Self.comment.dropLast()) + #","has_photo":true}"#
+        let server = StubServer { request in
+            if request.method == "GET" { return .http(status: 200, body: bytes, contentType: "image/jpeg") }
+            return .json(#"{"comment":\#(comment)}"#, status: 201)
+        }
+        let client = server.client()
+        #expect(try await client.addComment(7, body: "Caption 🙂", photo: bytes).hasPhoto)
+        #expect(try await client.commentPhoto(42) == bytes)
+        let requests = server.requests
+        #expect(requests.map(\.method) == ["POST", "GET"])
+        #expect(requests.map { $0.url.path() } == ["/api/links/7/comments", "/api/comments/42/photo"])
+        #expect(requests.allSatisfy { $0.header("Authorization") == "Bearer tok_123" })
+        let contentType = try #require(requests.first?.header("Content-Type"))
+        #expect(contentType.hasPrefix("multipart/form-data; boundary="))
+        let boundary = try #require(contentType.split(separator: "=").last)
+        let content = try #require(requests.first?.body)
+        #expect(content.starts(with: Data("--\(boundary)\r\n".utf8)))
+        #expect(content.range(of: Data("name=\"body\"\r\n\r\nCaption 🙂\r\n".utf8)) != nil)
+        #expect(content.range(of: Data("name=\"photo\"; filename=\"comment.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8)) != nil)
+        #expect(content.range(of: bytes + Data("\r\n--\(boundary)--\r\n".utf8)) != nil)
+    }
+
+    @Test func aPrivatePhotoFailureIsNotReturnedAsImageData() async throws {
+        let server = StubServer(always: .json(#"{"error":"That comment was deleted."}"#, status: 404))
+        await #expect(throws: APIError.server("That comment was deleted.")) { try await server.client().commentPhoto(42) }
     }
 
     @Test func reportsOnlyTheSelectedComment() async throws {

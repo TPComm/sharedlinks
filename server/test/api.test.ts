@@ -766,7 +766,7 @@ describe("links", () => {
     const db = new Database(join(dataDir, "links.db"), { readonly: true });
     const { sql } = db.query("SELECT sql FROM sqlite_master WHERE name = 'links'").get() as { sql: string };
     expect(sql).toContain("AUTOINCREMENT");
-    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(25);
+    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(26);
     db.close();
     const { data } = await call("/api/state", { token });
     expect(data.links.map((l: any) => l.url)).toContain("https://de.wikipedia.org/wiki/M%C3%BCnchen");
@@ -2480,6 +2480,15 @@ describe("comment threads", () => {
     token: ann, body: { url: `${origin}/plain?comments=${++sequence}`, group_id },
   })).data.link;
   const post = (id: number, token: string, body: unknown = "A reply") => call(`/api/links/${id}/comments`, { token, body: { body } });
+  const postPhoto = (id: number, token: string, bytes: Uint8Array<ArrayBuffer> = PNG, caption?: string) => {
+    const body = new FormData();
+    if (caption !== undefined) body.set("body", caption);
+    body.set("photo", new Blob([bytes], { type: "image/png" }), "photo.png");
+    return fetch(api + `/api/links/${id}/comments`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body });
+  };
+  const photo = (id: number, token?: string) => fetch(api + `/api/comments/${id}/photo`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
   const thread = (id: number, token: string) => call(`/api/links/${id}/comments`, { token });
   const summary = async (id: number, token: string) => (await state(token)).links.find((l: any) => l.id === id);
 
@@ -2561,6 +2570,65 @@ describe("comment threads", () => {
       expect((await thread(id as any, ann)).status).toBe(404);
       expect((await call(`/api/comments/${id}`, { token: ann, method: "DELETE" })).status).toBe(404);
     }
+  });
+
+  test("comment photos are private to current members who can see the comment", async () => {
+    const group = (await call("/api/groups", { token: ann, body: { members: [boId] } })).data.group;
+    const link = await send(group.id);
+    expect((await postPhoto(link.id, cy)).status).toBe(404);
+    const made = await postPhoto(link.id, bo);
+    expect(made.status).toBe(201);
+    const { comment } = await made.json() as { comment: { id: number; body: string; has_photo: boolean } };
+    expect(comment).toMatchObject({ body: "", has_photo: true });
+    expect((await thread(link.id, ann)).data.comments).toEqual([comment]);
+    expect(await summary(link.id, ann)).toMatchObject({ last_comment: { snippet: "Photo" } });
+    expect((await call("/api/activity", { token: ann })).data.items).toContainEqual(
+      expect.objectContaining({ comment_id: comment.id, snippet: "Photo" }),
+    );
+    const image = await photo(comment.id, ann);
+    expect(image.status).toBe(200);
+    expect(image.headers.get("Content-Type")).toBe("image/png");
+    expect(image.headers.get("Cache-Control")).toContain("no-store");
+    expect(new Uint8Array(await image.arrayBuffer())).toEqual(PNG);
+    expect((await photo(comment.id)).status).toBe(401);
+    expect((await photo(comment.id, cy)).status).toBe(404);
+
+    await call("/api/blocks", { token: ann, body: { user_id: boId } });
+    expect((await photo(comment.id, ann)).status).toBe(404);
+    await call(`/api/blocks/${boId}`, { token: ann, method: "DELETE" });
+    expect((await call("/api/reports", { token: ann, body: { comment_id: comment.id, reason: "spam" } })).status).toBe(201);
+    expect((await photo(comment.id, ann)).status).toBe(404);
+    using db = openDatabase(dataDir);
+    const report = db.query("SELECT snapshot FROM reports WHERE comment_id = ?").get(comment.id) as { snapshot: string };
+    expect(JSON.parse(report.snapshot)).toEqual(comment);
+    expect((await photo(comment.id, bo)).status).toBe(200);
+    await call(`/api/groups/${group.id}`, { token: bo, method: "DELETE" });
+    expect((await photo(comment.id, bo)).status).toBe(404);
+  });
+
+  test("validates comment photos, supports captions, and cascades deletes", async () => {
+    const link = await send();
+    expect((await postPhoto(link.id, bo, PNG.slice(0, 24))).status).toBe(400);
+    expect((await postPhoto(link.id, bo, new Uint8Array(2_000_001))).status).toBe(413);
+    expect((await postPhoto(link.id, bo, PNG, "zonk")).status).toBe(400);
+    expect((await thread(link.id, bo)).data.comments).toEqual([]);
+
+    const made = await postPhoto(link.id, bo, PNG, "  A caption  ");
+    expect(made.status).toBe(201);
+    const { comment } = await made.json() as { comment: { id: number; body: string; has_photo: boolean } };
+    expect(comment).toMatchObject({ body: "A caption", has_photo: true });
+    const path = `/api/comments/${comment.id}`;
+    const edit = await call(path, { token: bo, method: "PATCH", body: { body: "" } });
+    expect(edit.data.comment).toMatchObject({ body: "", has_photo: true });
+    expect((await photo(comment.id, ann)).status).toBe(200);
+    expect((await call(path, { token: bo, method: "DELETE" })).status).toBe(200);
+    expect((await photo(comment.id, ann)).status).toBe(404);
+    const next = await postPhoto(link.id, bo);
+    expect(next.status).toBe(201);
+    const { comment: other } = await next.json() as { comment: { id: number } };
+    expect((await call(`/api/links/${link.id}`, { token: ann, method: "DELETE" })).status).toBe(200);
+    using db = openDatabase(dataDir);
+    expect(db.query("SELECT comment_id FROM comment_photos WHERE comment_id IN (?, ?)").all(comment.id, other.id)).toEqual([]);
   });
 
   test("blocking and reporting hide comments and activity only for the reader", async () => {
