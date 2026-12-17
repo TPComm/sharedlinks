@@ -30,6 +30,22 @@ struct ShareDraftsTests {
         }
     }
 
+    @Test(arguments: ["https://example.com/article watch this", "https://example.com/article."])
+    func draftDisplaysTheLinkFromSharedText(sharedText: String) async throws {
+        try await withTempCache { _ in
+            let offline = StubServer(always: .fail(.notConnectedToInternet))
+            do {
+                _ = try await drafts.send(sharedText, note: note, groupID: 42, using: offline.client())
+                Issue.record("Expected the send to fail")
+            } catch let failure as ShareSendFailure {
+                #expect(failure.savedDraft)
+            }
+            let draft = try #require(drafts.load().first)
+            #expect(draft.url.absoluteString == "https://example.com/article")
+            #expect(draft.text == sharedText)
+        }
+    }
+
     @Test func failedSharesAreAccountScopedAndIndividuallyDeletable() async throws {
         try await withTempCache { _ in
             let offline = StubServer(always: .fail(.notConnectedToInternet))
