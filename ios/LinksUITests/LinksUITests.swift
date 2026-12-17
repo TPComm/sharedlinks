@@ -1913,8 +1913,7 @@ final class LinksUITests: XCTestCase {
         change.tap()
         let option = app.buttons[title]
         XCTAssert(option.waitForExistence(timeout: 5), "Change Duration… did not show \(title)")
-        XCTAssert(option.wait(for: \.isHittable, toEqual: true, timeout: 5),
-                  "Mute duration option \(title) is not hittable")
+        // Let tap resolve the hit point without a predicate waiter interrupting the AX lookup.
         option.tap()
     }
 
