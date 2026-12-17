@@ -744,6 +744,47 @@ final class LinksUITests: XCTestCase {
         waitFor(readRow, labelContaining: "2 comments · New")
     }
 
+    func testEditingCommentPreservesUnsentDraft() throws {
+        let link = try seed(by: server.friend)
+        let comment = try server.addComment(link.id, body: "Original comment", as: server.me)
+        let draft = "An unsent reply"
+        let revised = "Updated comment"
+        launch()
+        app.tabBars.buttons["Seen"].tap()
+        waitForRow(link, in: "watched").tap()
+        let page = page(link)
+        XCTAssert(page.waitForExistence(timeout: 5))
+        let field = app.textFields["comments.draft"]
+        XCTAssert(field.waitForExistence(timeout: 5))
+        let edit = app.buttons["comment.edit.\(comment.id)"]
+        for _ in 0..<4 where !edit.isHittable { page.swipeUp() }
+        XCTAssert(edit.waitForExistence(timeout: 10))
+        type(draft, into: field)
+        XCTAssertEqual(field.value as? String, draft)
+        for _ in 0..<4 where !edit.isHittable { page.swipeUp() }
+        edit.tap()
+        let cancel = app.buttons["Cancel"]
+        XCTAssert(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssert(cancel.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, draft, "Cancel discarded the unsent draft")
+
+        for _ in 0..<4 where !edit.isHittable { page.swipeUp() }
+        edit.tap()
+        XCTAssertEqual(field.value as? String, comment.body)
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: comment.body.count))
+        type(revised, into: field)
+        app.buttons["comments.send"].tap()
+        try server.eventually("edited comment") {
+            try server.comments(link.id, as: server.me).first {
+                $0.id == comment.id && $0.body == revised && $0.editedAt != nil
+            }
+        }
+        XCTAssert(app.staticTexts[revised].waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, draft, "Save discarded the unsent draft")
+    }
+
     func testCommentThreadRefreshesEditsWithoutActivityChanges() throws {
         let link = try seed(by: server.friend)
         let first = try server.addComment(link.id, body: "Original earlier comment", as: server.friend)
@@ -866,6 +907,20 @@ final class LinksUITests: XCTestCase {
         // The sheet stays, with what was typed, so it can be fixed and sent again.
         XCTAssert(text.waitForExistence(timeout: 2), "the New Link sheet closed")
         XCTAssertEqual(text.value as? String, "example.com")
+        app.navigationBars["New Link"].buttons["Cancel"].tap()
+
+        app.buttons["account"].tap()
+        let drafts = app.descendants(matching: .any)["profile.drafts"].firstMatch
+        for _ in 0..<6 where !(drafts.exists && drafts.isHittable) { app.swipeUp() }
+        XCTAssert(drafts.isHittable)
+        drafts.tap()
+        XCTAssert(app.navigationBars["Drafts"].waitForExistence(timeout: 5))
+        let draft = app.staticTexts.matching(identifier: "draft.url")
+            .matching(NSPredicate(format: "label CONTAINS %@", "example.com")).firstMatch
+        XCTAssert(draft.waitForExistence(timeout: 5))
+        draft.swipeLeft()
+        app.buttons["Delete"].tap()
+        XCTAssert(draft.waitForNonExistence(timeout: 5))
     }
 
     func testReactingAndEditingTheNote() throws {

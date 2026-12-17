@@ -459,6 +459,7 @@ final class AppModel {
     func deleteAccount() async throws {
         isDeletingAccount = true
         defer { isDeletingAccount = false }
+        let drafts = shareDrafts
         do {
             try await client.deleteAccount()
         } catch APIError.signedOut {
@@ -466,6 +467,7 @@ final class AppModel {
             errorMessage = "You were signed out, so your account wasn't deleted. Sign in, then try again."
             return
         }
+        try? drafts.clear()
         endSession()
         // Settings kept across sign-outs (e.g. what's been shown once) go too: a new account
         // on this device starts fresh.
@@ -885,17 +887,26 @@ final class AppModel {
         do {
             try await send(text, note: note, groupID: chat)
             return true
+        } catch let failure as ShareSendFailure where failure.savedDraft {
+            errorMessage = "\(failure.localizedDescription) Saved in Profile → Drafts."
+            return false
         } catch {
             errorMessage = error.localizedDescription
             return false
         }
     }
 
+    var shareDrafts: ShareDraftStore {
+        ShareDraftStore(accountID: account?.id ?? inbox.me, token: token)
+    }
+
     /// `add` without the app-wide alert, for the New Link sheet: RootView's alert would close
     /// the sheet and lose what was typed, so the sheet shows the error over itself.
     /// `groupID` is the chat it goes to; `nil` lets the server pick the default one.
-    func send(_ text: String, note: String = "", groupID: Int? = nil) async throws {
-        let result = try await client.add(text, note: note, groupID: groupID)
+    func send(_ text: String, note: String = "", groupID: Int? = nil, replacing draft: ShareDraft? = nil) async throws {
+        let session = sessionID
+        let result = try await shareDrafts.send(text, note: note, groupID: groupID, replacing: draft, using: client)
+        guard session == sessionID else { throw CancellationError() }
         patch(result.link)
         // Sent to a chat other than the one the lists show: show that one, so the link is there.
         if let chat, result.link.groupID != chat { self.chat = result.link.groupID }
@@ -909,7 +920,7 @@ final class AppModel {
             toast = "Sent"
             if tab != .search { tab = .sent }
             fastPollUntil = .now.addingTimeInterval(15)
-            let state = inbox, session = sessionID
+            let state = inbox
             Task {
                 guard session == sessionID else { return }
                 await ShareSuggestions.donateSend(in: state, groupID: result.link.groupID)
