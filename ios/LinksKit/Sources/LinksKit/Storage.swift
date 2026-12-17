@@ -9,6 +9,30 @@ enum CacheLocation {
     static var root: URL { testRoot ?? LinksConfig.sharedContainer }
 }
 
+public enum PendingLinkOpen {
+    private static var fileURL: URL { CacheLocation.root.appending(path: "pending-link-open") }
+
+    @discardableResult
+    public static func enqueue(_ linkID: Int) -> Bool {
+        do {
+            try Data(String(linkID).utf8).write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public static func take() -> Int? {
+        guard let value = try? String(contentsOf: fileURL, encoding: .utf8),
+              (try? FileManager.default.removeItem(at: fileURL)) != nil else { return nil }
+        return Int(value)
+    }
+
+    static func clear() {
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+}
+
 /// The last inbox the app saw, written to the App Group so the widget can draw instantly
 /// (and offline), and the app can launch with content before the first fetch finishes.
 public enum InboxSnapshot {

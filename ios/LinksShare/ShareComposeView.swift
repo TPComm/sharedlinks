@@ -12,7 +12,11 @@ struct ShareComposeView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel", role: .cancel) { model.cancel() }
+                        if case .duplicate = model.phase {
+                            Button("Done") { model.finish() }
+                        } else {
+                            Button("Cancel", role: .cancel) { model.cancel() }
+                        }
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Send") {
@@ -111,7 +115,7 @@ struct ShareComposeView: View {
                     }
                 }
             }
-            .disabled(model.phase == .sending || model.phase == .practiceSent)
+            .disabled(model.phase == .sending || model.phase == .practiceSent || isDuplicate)
         }
     }
 
@@ -125,11 +129,21 @@ struct ShareComposeView: View {
             ResultBadge(symbol: "checkmark.circle.fill", title: "That's It",
                         subtitle: "A real link and its note would be in your friends' Queue tab now.")
                 .onTapGesture { model.finishPractice() }
-        case .duplicate(let message):
-            ResultBadge(symbol: "checkmark.circle", title: "Already in Links", subtitle: message)
+        case .duplicate(_, let message):
+            Button(action: model.queueDuplicate) {
+                ResultBadge(symbol: "checkmark.circle", title: "Already in Links",
+                            subtitle: "\(message) Tap, then switch to Links to view it.")
+                    .foregroundStyle(.primary)
+            }
+            .buttonStyle(.plain)
         default:
             EmptyView()
         }
+    }
+
+    private var isDuplicate: Bool {
+        if case .duplicate = model.phase { return true }
+        return false
     }
 }
 

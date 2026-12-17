@@ -65,6 +65,7 @@ public enum SessionStore {
     public static func clear() {
         SecItemDelete(baseQuery as CFDictionary)
         LinksConfig.sharedDefaults.removeObject(forKey: userKey)
+        PendingLinkOpen.clear()
     }
 
     /// Who's signed in, for extensions that want a name without a network call.

@@ -28,7 +28,7 @@ final class ShareViewController: UIViewController {
 @MainActor @Observable
 final class ShareModel {
     enum Phase: Equatable {
-        case loading, ready, noLink, signedOut, sending, sent, duplicate(String), failed(String)
+        case loading, ready, noLink, signedOut, sending, sent, duplicate(Int, String), failed(String)
         /// Opened with the tour's practice link: compose as usual, but Send sends nothing.
         case practice, practiceSent
     }
@@ -145,20 +145,33 @@ final class ShareModel {
             if result.duplicate {
                 let snapshot = InboxSnapshot.load()
                 let who = snapshot.map { $0.isMine(result.link) ? "You" : $0.name(of: result.link.addedBy) } ?? "Someone"
-                phase = .duplicate("\(who) already sent this \(LinkFormat.ago(result.link.addedAt).lowercased()).")
-            } else {
-                phase = .sent
-                if let state = InboxSnapshot.load() {
-                    await ShareSuggestions.donateSend(in: state, groupID: result.link.groupID, limitPhotoWait: true)
-                }
+                phase = .duplicate(result.link.id, "\(who) already sent this \(LinkFormat.ago(result.link.addedAt).lowercased()).")
+                return
+            }
+            phase = .sent
+            if let state = InboxSnapshot.load() {
+                await ShareSuggestions.donateSend(in: state, groupID: result.link.groupID, limitPhotoWait: true)
             }
             try? await Task.sleep(for: .seconds(1.1))
-            context?.completeRequest(returningItems: nil)
+            finish()
         } catch APIError.signedOut {
             phase = .signedOut
         } catch {
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    func queueDuplicate() {
+        guard case .duplicate(let id, _) = phase else { return }
+        guard PendingLinkOpen.enqueue(id) else {
+            phase = .failed("Couldn't open the existing link. Try again.")
+            return
+        }
+        finish()
+    }
+
+    func finish() {
+        context?.completeRequest(returningItems: nil)
     }
 
     /// Closes the sheet after practice Send: on its own after a moment, or sooner with a tap on "That's It".

@@ -2,6 +2,29 @@ import Foundation
 import Testing
 @testable import LinksKit
 
+@Suite("Pending link open")
+struct PendingLinkOpenTests {
+    @Test func queuedLinkIsConsumedOnce() async {
+        await withTempCache { _ in
+            #expect(PendingLinkOpen.take() == nil)
+            #expect(PendingLinkOpen.enqueue(42))
+            #expect(PendingLinkOpen.take() == 42)
+            #expect(PendingLinkOpen.take() == nil)
+        }
+    }
+
+    @Test func latestChoiceWinsAndClearDropsIt() async {
+        await withTempCache { _ in
+            #expect(PendingLinkOpen.enqueue(42))
+            #expect(PendingLinkOpen.enqueue(43))
+            #expect(PendingLinkOpen.take() == 43)
+            #expect(PendingLinkOpen.enqueue(44))
+            PendingLinkOpen.clear()
+            #expect(PendingLinkOpen.take() == nil)
+        }
+    }
+}
+
 @Suite("Inbox cache")
 struct InboxSnapshotTests {
     @Test func nothingCachedYet() async {

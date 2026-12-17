@@ -827,6 +827,26 @@ final class LinksUITests: XCTestCase {
         XCTAssert(row(link, in: "sent").waitForExistence(timeout: 5))
     }
 
+    func testDuplicateSendToastOpensTheExistingLink() throws {
+        let link = try seed(by: server.friend, note: "Original note")
+        launch()
+        waitForRow(link, in: "toWatch")
+        app.buttons["newLink"].tap()
+        let text = app.textFields["addLink.text"]
+        XCTAssert(text.waitForExistence(timeout: 5))
+        type(link.url, into: text)
+        app.buttons["addLink.send"].tap()
+
+        let toast = app.buttons["toast.openExistingLink"]
+        XCTAssert(toast.waitForExistence(timeout: 10), "no action for the duplicate link")
+        toast.tap()
+        XCTAssert(page(link).waitForExistence(timeout: 10), "the original link page didn't open")
+        let me = try server.state(as: server.me).me
+        let existing = try XCTUnwrap(server.state(as: server.friend).link(link.id))
+        XCTAssertEqual(existing.note, "Original note")
+        XCTAssertNil(existing.seen[me])
+    }
+
     func testServerErrorsAreShown() throws {
         launch()
         app.buttons["newLink"].tap()
