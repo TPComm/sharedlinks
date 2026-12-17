@@ -22,8 +22,18 @@ struct ShareDraftsView: View {
                     .foregroundStyle(.secondary)
                 if retrying == draft.id {
                     ProgressView("Sending")
+                } else if needsChat(draft) {
+                    Menu("Retry in a Chat") {
+                        ForEach(model.inbox.groups) { group in
+                            Button(model.inbox.destinationTitle(of: group)) {
+                                retry(draft, groupID: group.id)
+                            }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(retrying != nil)
                 } else {
-                    Button("Retry") { retry(draft) }
+                    Button("Retry") { retry(draft, groupID: draft.groupID) }
                         .buttonStyle(.bordered)
                         .disabled(retrying != nil)
                 }
@@ -55,16 +65,21 @@ struct ShareDraftsView: View {
     }
 
     private func chatTitle(_ draft: ShareDraft) -> String {
+        if needsChat(draft) { return "Choose a chat" }
         guard let id = draft.groupID else { return "Default chat" }
         guard let chat = model.inbox.group(id) else { return "Unavailable chat" }
         return model.inbox.destinationTitle(of: chat)
+    }
+
+    private func needsChat(_ draft: ShareDraft) -> Bool {
+        draft.groupID == nil && model.inbox.defaultGroup == nil && model.inbox.groups.count > 1
     }
 
     private func reload() {
         drafts = model.shareDrafts.load()
     }
 
-    private func retry(_ draft: ShareDraft) {
+    private func retry(_ draft: ShareDraft, groupID: Int?) {
         guard retrying == nil else { return }
         retrying = draft.id
         Task {
@@ -73,7 +88,7 @@ struct ShareDraftsView: View {
                 reload()
             }
             do {
-                try await model.send(draft.text, note: draft.note, groupID: draft.groupID)
+                try await model.send(draft.text, note: draft.note, groupID: groupID, replacing: draft)
             } catch {
                 failure = error.localizedDescription
             }

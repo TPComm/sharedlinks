@@ -52,10 +52,13 @@ public struct ShareDraftStore: Sendable {
         return drafts.sorted { $0.savedAt > $1.savedAt }.filter { seen.insert($0.id).inserted }
     }
 
-    public func send(_ text: String, note: String, groupID: Int?, using client: APIClient) async throws -> AddResult {
+    public func send(_ text: String, note: String, groupID: Int?, replacing previous: ShareDraft? = nil,
+                     using client: APIClient) async throws -> AddResult {
+        let id = ShareDraft.id(for: text, note: note, groupID: groupID)
         do {
             let result = try await client.add(text, note: note, groupID: groupID)
-            try? remove(id: ShareDraft.id(for: text, note: note, groupID: groupID))
+            try? remove(id: id)
+            if let previous, previous.id != id { try? remove(previous) }
             return result
         } catch is CancellationError {
             throw CancellationError()
@@ -66,6 +69,7 @@ public struct ShareDraftStore: Sendable {
             let saved = url.map {
                 (try? save(ShareDraft(text: text, url: $0, note: note, groupID: groupID, savedAt: .now))) ?? false
             } ?? false
+            if saved, let previous, previous.id != id { try? remove(previous) }
             throw ShareSendFailure(cause: error, savedDraft: saved)
         }
     }

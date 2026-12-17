@@ -894,9 +894,9 @@ final class AppModel {
     /// `add` without the app-wide alert, for the New Link sheet: RootView's alert would close
     /// the sheet and lose what was typed, so the sheet shows the error over itself.
     /// `groupID` is the chat it goes to; `nil` lets the server pick the default one.
-    func send(_ text: String, note: String = "", groupID: Int? = nil) async throws {
+    func send(_ text: String, note: String = "", groupID: Int? = nil, replacing draft: ShareDraft? = nil) async throws {
         let session = sessionID
-        let result = try await shareDrafts.send(text, note: note, groupID: groupID, using: client)
+        let result = try await shareDrafts.send(text, note: note, groupID: groupID, replacing: draft, using: client)
         guard session == sessionID else { throw CancellationError() }
         patch(result.link)
         // Sent to a chat other than the one the lists show: show that one, so the link is there.

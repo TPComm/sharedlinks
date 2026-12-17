@@ -42,6 +42,26 @@ struct ShareDraftsTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func retryWithChosenChatReplacesTheUnaddressedDraft(succeeds: Bool) async throws {
+        try await withTempCache { _ in
+            let offline = StubServer(always: .fail(.notConnectedToInternet))
+            try await failSend(groupID: nil, using: offline.client())
+            let draft = try #require(drafts.load().first)
+            let server = succeeds
+                ? StubServer(always: .json(#"{"link": \#(Fixture.link(id: 9)), "duplicate": false}"#, status: 201))
+                : offline
+            do {
+                _ = try await drafts.send(draft.text, note: draft.note, groupID: 42, replacing: draft, using: server.client())
+                #expect(succeeds)
+            } catch let failure as ShareSendFailure {
+                #expect(!succeeds)
+                #expect(failure.savedDraft)
+            }
+            #expect(drafts.load().map(\.groupID) == (succeeds ? [] : [42]))
+        }
+    }
+
     @Test func draftSavedBeforeFirstSyncIsVisibleOnlyToItsSession() async throws {
         try await withTempCache { _ in
             let signedOut = StubServer(always: .json("{}", status: 401))
@@ -73,7 +93,7 @@ struct ShareDraftsTests {
         }
     }
 
-    private func failSend(groupID: Int = 42, using client: APIClient) async throws {
+    private func failSend(groupID: Int? = 42, using client: APIClient) async throws {
         do {
             _ = try await drafts.send(text, note: note, groupID: groupID, using: client)
             Issue.record("Expected the send to fail")
