@@ -5,7 +5,7 @@ import SwiftUI
 /// Add a stable case in display order, its page content below, and a UI test assertion.
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
-    case walletInvitePass, queueSortAndFilter, commentPhotos
+    case walletInvitePass, queueSortAndFilter, commentPhotos, searchFilters
 
     var id: String { rawValue }
 
@@ -81,6 +81,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .commentPhotos:
             Page(symbol: "photo", title: "Add Photos to Comments",
                  body: "Tap the photo button next to the comment field to add a photo, with or without a caption. Only people in the chat can see it.",
+                 action: nil)
+        case .searchFilters:
+            Page(symbol: "magnifyingglass", title: "Search by Sender and Date",
+                 body: "In Search, tap Any Sender and Any Time to find links someone shared. Try Last Month, and add a word from the title or note if you remember one.",
                  action: nil)
         }
     }

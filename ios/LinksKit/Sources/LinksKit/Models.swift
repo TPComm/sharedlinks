@@ -440,6 +440,37 @@ public enum InboxFilter: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
+public enum InboxSearchDate: CaseIterable, Sendable {
+    case anyTime, last7Days, last30Days, lastMonth
+
+    public var title: String {
+        switch self {
+        case .anyTime: "Any Time"
+        case .last7Days: "Last 7 Days"
+        case .last30Days: "Last 30 Days"
+        case .lastMonth: "Last Month"
+        }
+    }
+
+    public func range(at now: Date, calendar: Calendar) -> Range<Date>? {
+        switch self {
+        case .anyTime:
+            return nil
+        case .last7Days, .last30Days:
+            let today = calendar.startOfDay(for: now)
+            let daysBack = self == .last7Days ? 6 : 29
+            guard let firstDay = calendar.date(byAdding: .day, value: -daysBack, to: today),
+                  let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) else { return nil }
+            return calendar.startOfDay(for: firstDay)..<calendar.startOfDay(for: tomorrow)
+        case .lastMonth:
+            guard let thisMonth = calendar.dateInterval(of: .month, for: now),
+                  let previousDay = calendar.date(byAdding: .day, value: -1, to: thisMonth.start),
+                  let lastMonth = calendar.dateInterval(of: .month, for: previousDay) else { return nil }
+            return lastMonth.start..<thisMonth.start
+        }
+    }
+}
+
 public extension InboxState {
     func user(_ id: String) -> LinkUser? { users.first { $0.id == id } }
 
@@ -617,11 +648,14 @@ public extension InboxState {
         return state
     }
 
-    /// One list's links, in one chat (`nil`: every chat), matching a search.
-    func links(for filter: InboxFilter, in groupID: Int? = nil, matching query: String = "") -> [SharedLink] {
+    /// One list's links, optionally narrowed by chat, search text, sender and share date.
+    func links(for filter: InboxFilter, in groupID: Int? = nil, matching query: String = "",
+               senderID: String? = nil, sharedDuring dates: Range<Date>? = nil) -> [SharedLink] {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace)
         let matchingLinks = links.filter { link in
             if let groupID, link.groupID != groupID { return false }
+            if let senderID, link.addedBy != senderID { return false }
+            if let dates, !dates.contains(link.addedAt) { return false }
             switch filter {
             case .toWatch: guard isUnwatched(link) else { return false }
             case .watched: guard !isMine(link), isSeenByMe(link) else { return false }

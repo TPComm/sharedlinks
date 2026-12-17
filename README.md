@@ -69,6 +69,10 @@ comment field to attach a photo, with or without a caption. Only people in the c
 Star a link on its page or in its row's long-press menu. **Favorites** shows your starred links,
 newest stars first, and Search can narrow to them. Stars are private and never send notifications.
 
+In **Search**, use **Any Sender** and **Any Time** to narrow links by who shared them and when.
+The filters work together, with or without search text, and respect the selected chat and
+Favorites search scope.
+
 New people get a short **welcome tour** after their first sign-in (Profile → Show Tour Again).
 It walks through putting Links at the front of the share sheet, with a practice share that ticks
 itself off, and TipKit tips then point out the gestures once each.

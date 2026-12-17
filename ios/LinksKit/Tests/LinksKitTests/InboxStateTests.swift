@@ -109,6 +109,40 @@ struct InboxStateTests {
         #expect(state.links(for: .sent, matching: "sam").isEmpty)
     }
 
+    @Test func searchCombinesSenderAndShareDateWithTextChatAndFavorites() {
+        var inbox = state
+        inbox.links[0].groupID = 2
+        inbox.links[4].groupID = 2
+        inbox.links[0].favoritedAt = Date(timeIntervalSince1970: 100)
+        let newer = inbox.links[0].addedAt
+        let older = inbox.links[4].addedAt
+        let dates = older..<newer
+
+        #expect(inbox.links(for: .all, senderID: "user_SAM").map(\.id) == [5, 1])
+        #expect(inbox.links(for: .all, sharedDuring: dates).map(\.id) == [4, 3, 2, 1])
+        #expect(inbox.links(for: .all, in: 2, matching: "sam", senderID: "user_SAM", sharedDuring: dates).map(\.id) == [1])
+        #expect(inbox.links(for: .all, in: 1, matching: "sam", senderID: "user_SAM", sharedDuring: dates).isEmpty)
+        #expect(inbox.links(for: .all, in: 2, matching: "cat", senderID: "user_SAM", sharedDuring: dates).isEmpty)
+        #expect(inbox.links(for: .all, in: 2, matching: "sam", senderID: "user_ALEX", sharedDuring: dates).isEmpty)
+        #expect(inbox.links(for: .favorites, in: 2, matching: "sam", senderID: "user_SAM", sharedDuring: dates).isEmpty)
+        #expect(inbox.links(for: .favorites, in: 2, matching: "sam", senderID: "user_SAM",
+                            sharedDuring: newer..<newer.addingTimeInterval(1)).map(\.id) == [5])
+    }
+
+    @Test func searchDatesUseLocalCalendarDaysAndMonths() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        func date(_ month: Int, _ day: Int, _ hour: Int = 0) -> Date {
+            calendar.date(from: DateComponents(year: 2025, month: month, day: day, hour: hour))!
+        }
+
+        let now = date(3, 12, 10) // recent periods cross the daylight saving change
+        #expect(InboxSearchDate.anyTime.range(at: now, calendar: calendar) == nil)
+        #expect(InboxSearchDate.last7Days.range(at: now, calendar: calendar) == date(3, 6)..<date(3, 13))
+        #expect(InboxSearchDate.last30Days.range(at: now, calendar: calendar) == date(2, 11)..<date(3, 13))
+        #expect(InboxSearchDate.lastMonth.range(at: now, calendar: calendar) == date(2, 1)..<date(3, 1))
+    }
+
     @Test func filterNames() {
         #expect(InboxFilter.allCases == [.toWatch, .watched, .sent, .all, .favorites])
         #expect(InboxFilter.allCases.map(\.title) == ["Queue", "Seen", "Sent", "All Links", "Favorites"])

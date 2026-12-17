@@ -382,6 +382,34 @@ final class LinksUITests: XCTestCase {
         XCTAssert(row(other, in: "all").waitForNonExistence(timeout: 5), "a link that doesn't match")
     }
 
+    func testSearchFiltersBySenderAndDateWithoutTyping() throws {
+        let name = "Search \(shortID())"
+        let me = try server.state(as: server.me).me
+        let chat = try server.startChat(name: name, members: [me], as: server.friend)
+        leaveAfterwards(chat.id)
+        let mine = try server.add(uniqueURL(), to: chat.id, as: server.me)
+        let friends = try server.add(uniqueURL(), to: chat.id, as: server.friend)
+        launch()
+        app.tabBars.buttons["Search"].tap()
+        pickChat(name)
+        let myRow = waitForRow(mine, in: "all")
+        let friendRow = waitForRow(friends, in: "all")
+
+        app.buttons["search.sender"].tap()
+        app.buttons["Friend"].tap()
+        XCTAssert(myRow.waitForNonExistence(timeout: 5))
+        XCTAssert(friendRow.exists)
+
+        app.buttons["search.date"].tap()
+        app.buttons["Last Month"].tap()
+        XCTAssert(friendRow.waitForNonExistence(timeout: 5))
+        let clearFilters = app.buttons["Clear Filters"]
+        XCTAssert(clearFilters.waitForExistence(timeout: 5))
+        clearFilters.tap()
+        XCTAssert(myRow.waitForExistence(timeout: 5))
+        XCTAssert(friendRow.exists)
+    }
+
     func testFavoritesFromLinkPageAndRowCanBeSearchedAndRemoved() throws {
         let word = "weekend"
         let first = try seed(by: server.friend, note: "Pasta recipe for the weekend")

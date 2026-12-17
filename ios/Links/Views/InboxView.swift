@@ -20,6 +20,7 @@ struct InboxView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var searchFilter: InboxFilter = .all
+    @State private var searchFilters = InboxSearchFilters()
 
     var body: some View {
         @Bindable var model = model
@@ -42,7 +43,7 @@ struct InboxView: View {
             }
 
             Tab(value: .search, role: .search) {
-                LinkListScreen(filter: searchFilter, query: query, search: true)
+                LinkListScreen(filter: searchFilter, query: query, search: $searchFilters)
                     .searchable(text: $query, prompt: "Titles, people, notes")
                     .searchScopes($searchFilter) {
                         Text(InboxFilter.all.title).tag(InboxFilter.all)
@@ -72,23 +73,30 @@ struct InboxView: View {
     }
 }
 
-struct LinkListScreen: View {
+private struct InboxSearchFilters {
+    var senderID: String?
+    var date = InboxSearchDate.anyTime
+
+    var isActive: Bool { senderID != nil || date != .anyTime }
+}
+
+private struct LinkListScreen: View {
     @Environment(AppModel.self) private var model
     @AppStorage("queueSortOrder") private var queueOrder = QueuePresentation.Order.newestFirst
     let filter: InboxFilter
     var query: String = ""
-    var search = false
+    var search: Binding<InboxSearchFilters>? = nil
 
     var body: some View {
         @Bindable var model = model
-        let tab = search ? .search : InboxTab(filter)
+        let tab = search != nil ? .search : InboxTab(filter)
         let queue = tab == .toWatch
             ? QueuePresentation(model.inbox, in: model.chat, order: queueOrder, source: model.queueSource)
             : nil
         NavigationStack(path: Binding(get: { model.paths[tab] ?? [] }, set: { model.paths[tab] = $0 })) {
-            LinkList(filter: filter, query: query, tab: tab, queue: queue,
+            LinkList(filter: filter, query: query, tab: tab, queue: queue, search: search,
                      queueOrder: $queueOrder, queueSource: $model.queueSource)
-                .navigationTitle(search ? InboxFilter.all.title : filter.title)
+                .navigationTitle(search != nil ? InboxFilter.all.title : filter.title)
                 .navigationDestination(for: Int.self) { LinkDetailView(linkID: $0) }
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { ProfileButton() }
@@ -146,13 +154,15 @@ private struct ActivityButton: View {
     }
 }
 
-struct LinkList: View {
+private struct LinkList: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.calendar) private var calendar
     @State private var inviting = false
     let filter: InboxFilter
     let query: String
     let tab: InboxTab
     let queue: QueuePresentation?
+    let search: Binding<InboxSearchFilters>?
     @Binding var queueOrder: QueuePresentation.Order
     @Binding var queueSource: QueuePresentation.Source?
 
@@ -164,13 +174,20 @@ struct LinkList: View {
             TimelineView(.everyMinute) { _ in
                 list(on: ThrowbackCard.now)
             }
+        } else if search != nil {
+            TimelineView(.everyMinute) { context in
+                list(on: context.date)
+            }
         } else {
             list(on: .now)
         }
     }
 
     private func list(on date: Date) -> some View {
-        let links = queue?.links ?? model.inbox.links(for: filter, in: chat, matching: query)
+        let filters = search?.wrappedValue
+        let links = queue?.links ?? model.inbox.links(for: filter, in: chat, matching: query,
+                                                      senderID: filters?.senderID,
+                                                      sharedDuring: filters?.date.range(at: date, calendar: calendar))
         return List {
             if filter == .watched && query.isEmpty,
                !model.inbox.throwbacks(in: model.chat, now: date, minimumAge: ThrowbackCard.minimumAge).isEmpty {
@@ -194,7 +211,9 @@ struct LinkList: View {
             InviteSheet()
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if let queue, !queue.sources.isEmpty || queueSource != nil {
+            if let search {
+                SearchFilterControls(inbox: model.inbox, filters: search)
+            } else if let queue, !queue.sources.isEmpty || queueSource != nil {
                 queueControls(sources: queue.sources)
             }
         }
@@ -258,7 +277,16 @@ struct LinkList: View {
     }
 
     @ViewBuilder private var emptyState: some View {
-        if !query.isEmpty {
+        if let search, search.wrappedValue.isActive {
+            ContentUnavailableView {
+                Label("No Matching Links", systemImage: "magnifyingglass")
+            } description: {
+                Text("Try another sender, date, or search term.")
+            } actions: {
+                Button("Clear Filters") { search.wrappedValue = InboxSearchFilters() }
+                    .buttonStyle(.borderedProminent)
+            }
+        } else if !query.isEmpty {
             ContentUnavailableView.search(text: query)
         } else if tab == .toWatch, let queueSource {
             ContentUnavailableView {
@@ -317,5 +345,62 @@ struct LinkList: View {
                 ContentUnavailableView("No Links Yet", systemImage: "film.stack")
             }
         }
+    }
+}
+
+private struct SearchFilterControls: View {
+    let inbox: InboxState
+    @Binding var filters: InboxSearchFilters
+
+    private var senders: [String] {
+        Set(inbox.links.map(\.addedBy)).sorted {
+            let order = senderName($0).localizedStandardCompare(senderName($1))
+            return order == .orderedSame ? $0 < $1 : order == .orderedAscending
+        }
+    }
+
+    private func senderName(_ id: String) -> String {
+        id == inbox.me ? "You" : inbox.name(of: id)
+    }
+
+    var body: some View {
+        let sender = filters.senderID.map(senderName) ?? "Any Sender"
+        HStack {
+            Menu {
+                Picker("Sender", selection: $filters.senderID) {
+                    Text("Any Sender").tag(String?.none)
+                    ForEach(senders, id: \.self) { id in
+                        Text(senderName(id)).tag(String?.some(id))
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label(sender, systemImage: "person")
+            }
+            .accessibilityLabel("Sender")
+            .accessibilityValue(sender)
+            .accessibilityIdentifier("search.sender")
+
+            Menu {
+                Picker("Date Shared", selection: $filters.date) {
+                    ForEach(InboxSearchDate.allCases, id: \.self) { date in
+                        Text(date.title).tag(date)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label(filters.date.title, systemImage: "calendar")
+            }
+            .accessibilityLabel("Date Shared")
+            .accessibilityValue(filters.date.title)
+            .accessibilityIdentifier("search.date")
+
+            Spacer(minLength: 0)
+        }
+        .font(.subheadline)
+        .lineLimit(1)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 }
