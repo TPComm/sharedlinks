@@ -13,6 +13,7 @@ enum CacheLocation {
 public enum PendingLinkOpen {
     public static let notificationName = "com.tpcomm.links.pending-link-open"
     private static var fileURL: URL { CacheLocation.root.appending(path: "pending-link-open") }
+    @TaskLocal static var beforeCleanup: (@Sendable () -> Void)? = nil
 
     @discardableResult
     public static func enqueue(_ linkID: Int) -> Bool {
@@ -25,8 +26,9 @@ public enum PendingLinkOpen {
     }
 
     public static func take() -> Int? {
-        guard let value = try? String(contentsOf: fileURL, encoding: .utf8),
-              (try? FileManager.default.removeItem(at: fileURL)) != nil else { return nil }
+        guard let value = try? String(contentsOf: fileURL, encoding: .utf8) else { return nil }
+        beforeCleanup?()
+        guard (try? FileManager.default.removeItem(at: fileURL)) != nil else { return nil }
         return Int(value)
     }
 
