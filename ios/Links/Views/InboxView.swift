@@ -189,14 +189,24 @@ private struct LinkList: View {
                                                       senderID: filters?.senderID,
                                                       sharedDuring: filters?.date.range(at: date, calendar: calendar))
         return List {
-            if filter == .watched && query.isEmpty,
-               !model.inbox.throwbacks(in: model.chat, now: date, minimumAge: ThrowbackCard.minimumAge).isEmpty {
-                ThrowbackCard(date: date)
-                    .id(model.chat)
-                    .listRowSeparator(.hidden)
-            }
-            ForEach(links) { link in
-                LinkRow(link: link, tab: tab)
+            Section {
+                if filter == .watched && query.isEmpty,
+                   !model.inbox.throwbacks(in: model.chat, now: date, minimumAge: ThrowbackCard.minimumAge).isEmpty {
+                    ThrowbackCard(date: date)
+                        .id(model.chat)
+                        .listRowSeparator(.hidden)
+                }
+                ForEach(links) { link in
+                    LinkRow(link: link, tab: tab)
+                }
+            } header: {
+                if let search {
+                    SearchFilterControls(inbox: model.inbox, filters: search)
+                        .listRowInsets(EdgeInsets())
+                } else if let queue, !queue.sources.isEmpty || queueSource != nil {
+                    queueControls(sources: queue.sources)
+                        .listRowInsets(EdgeInsets())
+                }
             }
         }
         .listStyle(.plain)
@@ -209,13 +219,6 @@ private struct LinkList: View {
         }
         .sheet(isPresented: $inviting, onDismiss: { model.showTourIfNeeded() }) {
             InviteSheet()
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if let search {
-                SearchFilterControls(inbox: model.inbox, filters: search)
-            } else if let queue, !queue.sources.isEmpty || queueSource != nil {
-                queueControls(sources: queue.sources)
-            }
         }
         .safeAreaInset(edge: .bottom) {
             if model.isOffline {
@@ -259,7 +262,7 @@ private struct LinkList: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.bar)
+        .background(.bar, ignoresSafeAreaEdges: [])
     }
 
     private func sourceButton(_ source: QueuePresentation.Source?) -> some View {
@@ -393,6 +396,6 @@ private struct SearchFilterControls: View {
         .lineLimit(1)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.bar)
+        .background(.bar, ignoresSafeAreaEdges: [])
     }
 }

@@ -60,6 +60,7 @@ final class LinksUITests: XCTestCase {
         let newerRow = waitForRow(newer, in: "toWatch")
         let youtubeRow = waitForRow(youtube, in: "toWatch")
         let options = app.buttons["queue.options"]
+        assertLargeTitle("Queue", above: options)
         XCTAssertLessThan(newerRow.frame.minY, olderRow.frame.minY, "Newest should be first by default")
 
         options.tap()
@@ -395,6 +396,7 @@ final class LinksUITests: XCTestCase {
         let myRow = waitForRow(mine, in: "all")
         let friendRow = waitForRow(friends, in: "all")
 
+        assertLargeTitle("All Links", above: app.buttons["search.sender"])
         app.buttons["search.sender"].tap()
         app.buttons["Friend"].tap()
         XCTAssert(myRow.waitForNonExistence(timeout: 5))
@@ -1956,6 +1958,20 @@ final class LinksUITests: XCTestCase {
 
     private func row(_ link: LinksServer.Link, in list: String) -> XCUIElement {
         app.collectionViews["links.\(list)"].buttons["link.\(link.id)"]
+    }
+
+    private func assertLargeTitle(_ title: String, above control: XCUIElement,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        let bar = app.navigationBars[title]
+        let heading = bar.staticTexts[title]
+        let profile = bar.buttons["account"]
+        XCTAssertTrue(heading.exists, "Missing navigation title", file: file, line: line)
+        XCTAssertTrue(profile.exists, "Missing profile toolbar button", file: file, line: line)
+        XCTAssertTrue(control.exists, "Missing filter control", file: file, line: line)
+        XCTAssertGreaterThan(heading.frame.minY, profile.frame.midY,
+                             "The title should be large, below the toolbar buttons", file: file, line: line)
+        XCTAssertLessThanOrEqual(heading.frame.maxY, control.frame.minY,
+                                 "The title and filter controls should not overlap", file: file, line: line)
     }
 
     private func page(_ link: LinksServer.Link) -> XCUIElement {
