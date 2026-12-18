@@ -931,8 +931,18 @@ final class AppModel {
 
     // MARK: Chats
 
-    /// Starts a chat with me and `members` in it, and shows it. Throws so the sheet can say why.
+    /// Opens the direct chat for one person, or starts a group for more.
     func startChat(name: String, members: [String]) async throws {
+        if members.count == 1, let peer = members.first {
+            let session = sessionID
+            if inbox.directChat(with: peer) == nil { await refresh() }
+            guard session == sessionID else { throw CancellationError() }
+            guard let direct = inbox.directChat(with: peer) else {
+                throw APIError.server("Couldn’t find your direct chat. Try again when you’re online.")
+            }
+            chat = direct.id
+            return
+        }
         let group = try await chatChange { try await self.client.createGroup(name: name, members: members) }
         chat = group.id
         toast = "Started \(inbox.title(of: group))"
