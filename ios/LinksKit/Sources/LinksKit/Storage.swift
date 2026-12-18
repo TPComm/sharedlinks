@@ -1,4 +1,5 @@
 import CoreFoundation
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -26,10 +27,12 @@ public enum PendingLinkOpen {
     }
 
     public static func take() -> Int? {
-        guard let value = try? String(contentsOf: fileURL, encoding: .utf8) else { return nil }
+        let pending = fileURL
+        let claimed = pending.deletingLastPathComponent().appending(path: "\(pending.lastPathComponent)-\(UUID())")
+        guard rename(pending.path, claimed.path) == 0 else { return nil }
+        defer { try? FileManager.default.removeItem(at: claimed) }
         beforeCleanup?()
-        guard (try? FileManager.default.removeItem(at: fileURL)) != nil else { return nil }
-        return Int(value)
+        return (try? String(contentsOf: claimed, encoding: .utf8)).flatMap { Int($0) }
     }
 
     public static func notify() {
