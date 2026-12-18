@@ -24,6 +24,9 @@ Sign-in is [WorkOS AuthKit](https://workos.com/docs/authkit). Anyone can create 
 If a send fails, Links saves the URL, note and chat on this device. Open **Profile → Drafts**
 to retry, or swipe left to delete a draft. Drafts never send automatically.
 
+Links open in their own apps when available, or in the in-app browser otherwise. To let iOS
+open links as usual, choose **Default browser** under **Profile → Settings → Open links in**.
+
 An invite starts a private one-to-one chat with the inviter. Once a friend joins, you can add
 them to an ordinary group or start a new group with them; people who share a group also get
 one-to-one chats. Everyone is a legacy chat: its existing members can still use it, but nobody

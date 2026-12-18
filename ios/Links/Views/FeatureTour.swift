@@ -5,7 +5,7 @@ import SwiftUI
 /// Add a stable case in display order, its page content below, and a UI test assertion.
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
-    case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters
+    case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, linkBrowser
 
     var id: String { rawValue }
 
@@ -93,6 +93,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .searchFilters:
             Page(symbol: "magnifyingglass", title: "Search by Sender and Date",
                  body: "In Search, tap Any Sender and Any Time to find links someone shared. Try Last Month, and add a word from the title or note if you remember one.",
+                 action: nil)
+        case .linkBrowser:
+            Page(symbol: "safari", title: "Open Links Without Leaving",
+                 body: "Links still open in their own apps when available. Otherwise, they open right here. To use your default browser instead, go to Profile → Settings → Open links in.",
                  action: nil)
         }
     }

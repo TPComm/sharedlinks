@@ -37,7 +37,6 @@ struct LinkDetailView: View {
 
 private struct LinkPage: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     let link: SharedLink
@@ -378,7 +377,7 @@ private struct LinkPage: View {
     }
 
     private func watch() {
-        model.open(link, with: openURL)
+        model.open(link)
     }
 
     private func mark(_ watched: Bool) {
