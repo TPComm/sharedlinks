@@ -1,4 +1,5 @@
 import CoreFoundation
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -13,6 +14,7 @@ enum CacheLocation {
 public enum PendingLinkOpen {
     public static let notificationName = "com.tpcomm.links.pending-link-open"
     private static var fileURL: URL { CacheLocation.root.appending(path: "pending-link-open") }
+    @TaskLocal static var beforeCleanup: (@Sendable () -> Void)? = nil
 
     @discardableResult
     public static func enqueue(_ linkID: Int) -> Bool {
@@ -25,9 +27,12 @@ public enum PendingLinkOpen {
     }
 
     public static func take() -> Int? {
-        guard let value = try? String(contentsOf: fileURL, encoding: .utf8),
-              (try? FileManager.default.removeItem(at: fileURL)) != nil else { return nil }
-        return Int(value)
+        let pending = fileURL
+        let claimed = pending.deletingLastPathComponent().appending(path: "\(pending.lastPathComponent)-\(UUID())")
+        guard rename(pending.path, claimed.path) == 0 else { return nil }
+        defer { try? FileManager.default.removeItem(at: claimed) }
+        beforeCleanup?()
+        return (try? String(contentsOf: claimed, encoding: .utf8)).flatMap { Int($0) }
     }
 
     public static func notify() {

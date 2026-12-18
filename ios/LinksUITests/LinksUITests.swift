@@ -1440,7 +1440,7 @@ final class LinksUITests: XCTestCase {
         launch()
         openChatPicker()
         app.buttons["Chats…"].tap()
-        scrolledTo(app.buttons["chat.row.\(chat.id)"]).tap()
+        scrolledTo(app.buttons["chat.info.\(chat.id)"]).tap()
         scrolledTo(app.buttons["tasteMatch.link.\(link.id)"]).tap()
         XCTAssert(app.scrollViews["linkPage.\(link.id)"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars["Chat Info"].exists)
@@ -1609,7 +1609,7 @@ final class LinksUITests: XCTestCase {
         app.buttons["Chats…"].tap()
         let row = app.buttons["chat.row.\(chat.id)"]
         XCTAssert(row.waitForExistence(timeout: 5))
-        swipe(row, revealing: app.buttons["Mute"])
+        swipe(scrolledTo(row), revealing: app.buttons["Mute"])
         app.buttons["Mute"].tap()
         app.buttons["Until I Turn It Back On"].tap()
         let indicator = app.images["chat.muted.\(chat.id)"]
@@ -1627,6 +1627,17 @@ final class LinksUITests: XCTestCase {
 
     func testStartingAChatAndSendingALinkToIt() throws {
         let friendID = try server.state(as: server.friend).me
+        let third = try XCTUnwrap(ProcessInfo.processInfo.environment["LINKS_NO_CHATS_TOKEN"])
+        let thirdID = try server.state(as: third).me
+        let server = server!
+        try server.acceptInvite(server.invite(as: server.me), as: third)
+        addTeardownBlock {
+            for chat in try server.state(as: third).groups where chat.isDirect == true {
+                try server.leaveChat(chat.id, as: third)
+                let peer = chat.members.contains(friendID) ? server.friend : server.me
+                try server.leaveChat(chat.id, as: peer)
+            }
+        }
         launch()
         let name = "Film club \(shortID())"
         openChatPicker()
@@ -1635,6 +1646,7 @@ final class LinksUITests: XCTestCase {
         XCTAssert(field.waitForExistence(timeout: 5), "no New Chat sheet")
         type(name, into: field)
         app.buttons["chat.person.Friend"].tap()
+        scrolledTo(app.buttons["chat.person.No Chats"]).tap()
         app.buttons["chat.save"].tap()
         XCTAssert(field.waitForNonExistence(timeout: 10), "the New Chat sheet stayed open")
 
@@ -1642,8 +1654,9 @@ final class LinksUITests: XCTestCase {
             try server.state(as: server.me).groups.first { $0.name == name }
         }
         leaveAfterwards(chat.id)
+        addTeardownBlock { try server.leaveChat(chat.id, as: third) }
         XCTAssertFalse(chat.isDefault)
-        XCTAssertEqual(Set(chat.members), Set([try server.state(as: server.me).me, friendID]))
+        XCTAssertEqual(Set(chat.members), Set([try server.state(as: server.me).me, friendID, thirdID]))
         // The lists now show the new chat.
         XCTAssert(app.buttons["chatPicker"].label.contains(name), app.buttons["chatPicker"].label)
 
@@ -1661,6 +1674,61 @@ final class LinksUITests: XCTestCase {
         }
         deleteAfterwards(link.id)
         XCTAssertEqual(link.groupID, chat.id)
+    }
+
+    func testNewChatWithOnePersonReusesTheDirectChatAndKeepsTheGroup() throws {
+        let before = try server.state(as: server.me)
+        let friendID = try server.state(as: server.friend).me
+        let group = try server.startChat(members: [before.me], as: server.friend)
+        leaveAfterwards(group.id)
+        let direct = try XCTUnwrap(before.groups.first { $0.isDirect == true && $0.members.contains(friendID) })
+        let link = try server.add(uniqueURL(), to: direct.id, as: server.friend)
+        deleteAfterwards(link.id)
+        let groupsBefore = Set(try server.state(as: server.me).groups.map(\.id))
+
+        launch()
+        openChatPicker()
+        app.buttons["New Chat…"].tap()
+        let field = app.textFields["chat.name"]
+        XCTAssert(field.waitForExistence(timeout: 5))
+        type("Not a new group", into: field)
+        app.buttons["chat.person.Friend"].tap()
+        XCTAssertFalse(field.isEnabled)
+        app.buttons["chat.save"].tap()
+        XCTAssert(field.waitForNonExistence(timeout: 10))
+
+        XCTAssertEqual(app.buttons["chatPicker"].label, "Friend")
+        waitForRow(link, in: "toWatch")
+        XCTAssertEqual(Set(try server.state(as: server.me).groups.map(\.id)), groupsBefore)
+    }
+
+    func testChatSwitcherSearchesOlderChatsByMemberAndSwitchesToThem() throws {
+        let me = try server.state(as: server.me)
+        let friendID = try server.state(as: server.friend).me
+        let direct = try XCTUnwrap(me.groups.first { $0.isDirect == true && $0.members.contains(friendID) })
+        let name = "Film club \(shortID())"
+        let chat = try server.startChat(name: name, members: [me.me], as: server.friend)
+        leaveAfterwards(chat.id)
+        for _ in 0..<4 {
+            leaveAfterwards(try server.startChat(name: "Other \(shortID())", as: server.me).id)
+        }
+
+        launch()
+        openChatPicker()
+        let chats = app.buttons["Chats…"]
+        XCTAssert(chats.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons[name].exists, "only recent chats should appear in the menu")
+        chats.tap()
+        let search = app.searchFields["Search chats or people"]
+        XCTAssert(search.waitForExistence(timeout: 5))
+        type("friend", into: search)
+        XCTAssert(app.buttons["chat.row.\(direct.id)"].waitForExistence(timeout: 5))
+        let row = app.buttons["chat.row.\(chat.id)"]
+        XCTAssert(row.waitForExistence(timeout: 5), "a group should match its member's name")
+        XCTAssert(row.label.contains("2 members"))
+        scrolledTo(row).tap()
+        XCTAssert(search.waitForNonExistence(timeout: 5))
+        waitFor(app.buttons["chatPicker"], labelContaining: name)
     }
 
     func testSendingALinkToAnotherChatWithANewNote() throws {
@@ -1820,6 +1888,11 @@ final class LinksUITests: XCTestCase {
         let meID = try server.state(as: server.me).me
         let group = try server.startChat(name: "", members: [meID], as: server.friend)
         leaveAfterwards(group.id)
+        let direct = try XCTUnwrap(server.state(as: server.friend).groups.first {
+            $0.isDirect == true && $0.members.contains(meID)
+        })
+        let link = try server.add(uniqueURL(), to: direct.id, as: server.friend)
+        deleteAfterwards(link.id)
 
         launch()
         openChatPicker()
@@ -1933,6 +2006,16 @@ final class LinksUITests: XCTestCase {
             // Not in the inbox yet: close the menu and pull to refresh, as a person would.
             app.tap()
             if attempt < 3 { app.collectionViews.firstMatch.swipeDown() }
+        }
+        if !app.buttons["chatPicker"].label.contains(title) {
+            openChatPicker()
+            app.buttons["Chats…"].tap()
+            let search = app.searchFields["Search chats or people"]
+            XCTAssert(search.waitForExistence(timeout: 5))
+            type(title, into: search)
+            let result = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@",
+                                                          "chat.row.", title)).firstMatch
+            scrolledTo(result).tap()
         }
         XCTAssert(app.buttons["chatPicker"].label.contains(title), "picked \(title), shows \(app.buttons["chatPicker"].label)")
     }

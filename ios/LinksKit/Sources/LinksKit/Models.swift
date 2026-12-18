@@ -521,6 +521,10 @@ public extension InboxState {
 
     func group(_ id: Int?) -> LinkGroup? { id.flatMap { id in groups.first { $0.id == id } } }
 
+    func directChat(with peer: String) -> LinkGroup? {
+        groups.first { $0.isDirect && $0.members.contains(peer) }
+    }
+
     /// The chat a notification thread or share sheet suggestion is for.
     func group(conversationID: String?) -> LinkGroup? {
         guard let conversationID else { return nil }
@@ -570,6 +574,28 @@ public extension InboxState {
             return "\(title) (Group)"
         }
         return title
+    }
+
+    func recentChats(limit: Int) -> [LinkGroup] {
+        var activity: [Int: Date] = [:]
+        for link in links {
+            if let id = link.groupID, activity[id].map({ $0 < link.addedAt }) ?? true {
+                activity[id] = link.addedAt
+            }
+        }
+        return Array(groups.sorted {
+            let first = activity[$0.id] ?? $0.createdAt
+            let second = activity[$1.id] ?? $1.createdAt
+            return first == second ? $0.id > $1.id : first > second
+        }.prefix(limit))
+    }
+
+    func chats(matching query: String) -> [LinkGroup] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return groups.filter { group in
+            query.isEmpty || destinationTitle(of: group).localizedStandardContains(query)
+                || otherMembers(of: group).contains { $0.name.localizedStandardContains(query) }
+        }
     }
 
     /// The chat a new link goes to unless I pick another: the default one, else my first.
