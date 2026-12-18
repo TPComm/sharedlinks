@@ -357,13 +357,16 @@ private struct SearchFilterControls: View {
 
     var body: some View {
         let senders = inbox.searchSenders
+        let anySender = InboxSearchSender.unfilteredLabel
         let sender = filters.senderID.map { id in
-            senders.first { $0.id == id }?.label ?? inbox.name(of: id)
-        } ?? "Any Sender"
+            if let label = senders.first(where: { $0.id == id })?.label { return label }
+            let name = inbox.name(of: id)
+            return name == anySender ? "\(name) (\(id.suffix(6)))" : name
+        } ?? anySender
         HStack {
             Menu {
                 Picker("Sender", selection: $filters.senderID) {
-                    Text("Any Sender").tag(String?.none)
+                    Text(anySender).tag(String?.none)
                     ForEach(senders) { sender in
                         Text(sender.label).tag(String?.some(sender.id))
                     }

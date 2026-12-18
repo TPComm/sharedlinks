@@ -195,6 +195,10 @@ struct LinksServer: Sendable {
         _ = try send("DELETE", "api/blocks/\(id)", as: token)
     }
 
+    func rename(to name: String, as token: String) throws {
+        _ = try send("PATCH", "api/me", json: ["name": name], as: token)
+    }
+
     struct Notifications: Decodable, Equatable, Sendable {
         let watched: Bool
         let reactions: Bool

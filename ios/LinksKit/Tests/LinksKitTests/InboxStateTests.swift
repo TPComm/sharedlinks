@@ -143,6 +143,14 @@ struct InboxStateTests {
         #expect(inbox.links(for: .all, senderID: "user_2ABC123").map(\.id) == [2])
     }
 
+    @Test func searchSenderChoicesReserveTheUnfilteredLabel() {
+        var inbox = state
+        inbox.users[1].name = InboxSearchSender.unfilteredLabel
+        let labels = Dictionary(uniqueKeysWithValues: inbox.searchSenders.map { ($0.id, $0.label) })
+        #expect(labels["user_SAM"] == "Any Sender (er_SAM)")
+        #expect(!labels.values.contains(InboxSearchSender.unfilteredLabel))
+    }
+
     @Test func searchDatesUseLocalCalendarDaysAndMonths() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
