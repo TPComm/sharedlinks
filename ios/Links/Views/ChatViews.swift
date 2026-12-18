@@ -570,12 +570,13 @@ struct ChatSheetView: View {
 
     private var canSave: Bool {
         switch sheet {
-        case .start, .addPeople: !picked.isEmpty
+        case .start, .addPeople: !selectedMembers.isEmpty
         case .rename: true
         }
     }
 
-    private var opensDirectChat: Bool { sheet == .start && picked.count == 1 }
+    private var selectedMembers: [String] { people.map(\.id).filter(picked.contains) }
+    private var opensDirectChat: Bool { sheet == .start && selectedMembers.count == 1 }
 
     var body: some View {
         NavigationStack {
@@ -644,10 +645,11 @@ struct ChatSheetView: View {
     }
 
     private func save() {
+        guard canSave else { return }
         saving = true
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         // Server order: oldest first is fine for picking; keep the list's order.
-        let members = people.map(\.id).filter(picked.contains)
+        let members = selectedMembers
         Task {
             do {
                 switch sheet {
