@@ -585,7 +585,8 @@ final class LinksUITests: XCTestCase {
         let close = app.buttons["Close"]
         XCTAssert(close.waitForExistence(timeout: safariLaunch), "the in-app browser didn't open")
         XCTAssertEqual(app.state, .runningForeground)
-        close.tap()
+        // Safari's remote accessibility element supplies a hit point at the edge of its rounded button.
+        close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssert(page(link).waitForExistence(timeout: 10), "not on the link's page")
         XCTAssert(app.buttons["linkPage.markNotWatched"].waitForExistence(timeout: 5), "not shown as watched")
         XCTAssertFalse(app.buttons["linkPage.markWatched"].exists, "still offers Mark as Watched")
