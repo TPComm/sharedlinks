@@ -40,7 +40,15 @@ final class AppModel {
     /// open a page, and saved in SceneStorage (RootView) so coming back from TikTok lands on the
     /// same page even if iOS ended the app meanwhile.
     var paths: [InboxTab: [Int]] = [:]
-    var toast: String?
+    struct Toast: Equatable {
+        let message: String
+        var linkID: Int? = nil
+    }
+    private(set) var currentToast: Toast?
+    var toast: String? {
+        get { currentToast?.message }
+        set { currentToast = newValue.map { Toast(message: $0) } }
+    }
     var errorMessage: String?
     var showAddSheet = false
     var addPrefill = ""
@@ -236,6 +244,7 @@ final class AppModel {
         favoriteSaves = []
         invites = []
         paths = [:]
+        toast = nil
         chat = nil
         queueSource = nil
         chatSheet = nil
@@ -904,9 +913,10 @@ final class AppModel {
         if !stayInPlace, let chat, result.link.groupID != chat { self.chat = result.link.groupID }
         if result.duplicate {
             let link = result.link
-            toast = inbox.isMine(link)
+            let message = inbox.isMine(link)
                 ? "You already added this one"
                 : "Already here: \(inbox.name(of: link.addedBy)) sent it \(LinkFormat.ago(link.addedAt).lowercased())"
+            currentToast = Toast(message: message, linkID: link.id)
         } else {
             toast = "Sent"
             if !stayInPlace, tab != .search { tab = .sent }

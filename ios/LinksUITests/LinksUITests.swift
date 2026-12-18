@@ -868,6 +868,26 @@ final class LinksUITests: XCTestCase {
         XCTAssert(row(link, in: "sent").waitForExistence(timeout: 5))
     }
 
+    func testDuplicateSendToastOpensTheExistingLink() throws {
+        let link = try seed(by: server.friend, note: "Original note")
+        launch()
+        waitForRow(link, in: "toWatch")
+        app.buttons["newLink"].tap()
+        let text = app.textFields["addLink.text"]
+        XCTAssert(text.waitForExistence(timeout: 5))
+        type(link.url, into: text)
+        app.buttons["addLink.send"].tap()
+
+        let toast = app.buttons["toast.openExistingLink"]
+        XCTAssert(toast.waitForExistence(timeout: 10), "no action for the duplicate link")
+        toast.tap()
+        XCTAssert(page(link).waitForExistence(timeout: 10), "the original link page didn't open")
+        let me = try server.state(as: server.me).me
+        let existing = try XCTUnwrap(server.state(as: server.friend).link(link.id))
+        XCTAssertEqual(existing.note, "Original note")
+        XCTAssertNil(existing.seen[me])
+    }
+
     func testServerErrorsAreShown() throws {
         launch()
         app.buttons["newLink"].tap()
@@ -1825,6 +1845,27 @@ final class LinksUITests: XCTestCase {
         XCTAssert(app.staticTexts["Goes to Friend."].waitForExistence(timeout: 5), "the footer doesn't follow the chat")
         app.buttons["Cancel"].firstMatch.tap()
         XCTAssert(to.waitForNonExistence(timeout: 10), "the Share Extension stayed open")
+    }
+
+    func testSharingARowBackToItsChatOpensTheOriginalLink() throws {
+        let link = try seed(by: server.friend)
+        launch()
+        let row = waitForRow(link, in: "toWatch")
+        menu(on: row, item: "Share…").tap()
+        let sheet = app.collectionViews["activityCollectionView"]
+        XCTAssert(sheet.waitForExistence(timeout: 30), "no share sheet")
+        if !sheet.cells["Links"].waitForExistence(timeout: 10) {
+            sheet.cells["More"].tap()
+        }
+        app.cells["Links"].firstMatch.tap()
+        let send = app.buttons["share.send"]
+        XCTAssert(send.waitForExistence(timeout: 30), "no Links compose sheet")
+        send.tap()
+        let existing = app.buttons["share.openExistingLink"]
+        XCTAssert(existing.waitForExistence(timeout: 30), "no duplicate notice")
+        existing.tap()
+        XCTAssert(existing.waitForNonExistence(timeout: 15), "the Share extension stayed open")
+        XCTAssert(page(link).waitForExistence(timeout: 10), "the original link did not open without switching apps")
     }
 
     // MARK: Helpers

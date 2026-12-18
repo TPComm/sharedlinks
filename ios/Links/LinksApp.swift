@@ -1,13 +1,15 @@
 import AppIntents
+import CoreFoundation
 import LinksKit
 import SwiftUI
 import UIKit
 #if DEBUG
-import CoreFoundation
 import notify
 
 private let testOpenURL = Notification.Name("LinksTestOpenURL")
 #endif
+
+private let pendingLinkOpen = Notification.Name("LinksPendingLinkOpen")
 
 @main
 struct LinksApp: App {
@@ -28,6 +30,9 @@ struct LinksApp: App {
         #endif
         let model = AppModel()
         _model = State(initialValue: model)
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+            DispatchQueue.main.async { NotificationCenter.default.post(name: pendingLinkOpen, object: nil) }
+        }, PendingLinkOpen.notificationName as CFString, nil, .deliverImmediately)
         #if DEBUG
         // XCTest relaunching or reopening the app terminates and re-finds its process, which a slow
         // CI Simulator fails at ("Failed to terminate", "does not have a process ID"). The UI tests
@@ -80,6 +85,7 @@ struct RootView: View {
                     .onAppear(perform: restoreNavigation)
                     .task(id: scenePhase) {
                         guard scenePhase == .active else { return }
+                        openPendingLink()
                         model.showTourIfNeeded()
                         await model.loadAccount()
                         if let token = delegate.deviceToken { await model.registerDevice(token) }
@@ -87,6 +93,10 @@ struct RootView: View {
                     }
                     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                         model.showTourIfNeeded()
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: pendingLinkOpen)) { _ in
+                        guard scenePhase == .active, UIApplication.shared.applicationState == .active else { return }
+                        openPendingLink()
                     }
                     .task(id: scenePhase == .active ? model.featureTourRequest?.id : nil) {
                         guard scenePhase == .active, let id = model.featureTourRequest?.id else { return }
@@ -150,6 +160,10 @@ struct RootView: View {
         .overlay(alignment: .bottom) { ToastView() }
     }
 
+    private func openPendingLink() {
+        if let id = PendingLinkOpen.take() { model.handle(DeepLink.open(linkID: id).url) }
+    }
+
     private func restoreNavigation() {
         guard !restoredNavigation else { return }
         restoredNavigation = true
@@ -171,23 +185,46 @@ struct ToastView: View {
 
     var body: some View {
         ZStack {
-            if let message = model.toast {
-                Text(message)
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 11)
-                    .background(.regularMaterial, in: .capsule)
-                    .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-                    .padding(.bottom, 96)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .task(id: message) {
-                        try? await Task.sleep(for: .seconds(2.2))
-                        withAnimation { model.toast = nil }
+            if let toast = model.currentToast {
+                Group {
+                    if let id = toast.linkID {
+                        Button {
+                            model.toast = nil
+                            model.handle(DeepLink.open(linkID: id).url)
+                        } label: {
+                            label(toast.message, actionable: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens the existing link")
+                        .accessibilityIdentifier("toast.openExistingLink")
+                    } else {
+                        label(toast.message)
                     }
-                    .accessibilityAddTraits(.updatesFrequently)
+                }
+                .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+                .padding(.bottom, 96)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task(id: toast) {
+                    try? await Task.sleep(for: .seconds(toast.linkID == nil ? 2.2 : 6.0))
+                    guard !Task.isCancelled, model.currentToast == toast else { return }
+                    withAnimation { model.toast = nil }
+                }
+                .accessibilityAddTraits(.updatesFrequently)
             }
         }
-        .animation(.spring(duration: 0.35), value: model.toast)
-        .sensoryFeedback(.success, trigger: model.toast) { _, new in new != nil }
+        .animation(.spring(duration: 0.35), value: model.currentToast)
+        .sensoryFeedback(.success, trigger: model.currentToast) { _, new in new != nil }
+    }
+
+    private func label(_ message: String, actionable: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            Text(message)
+            if actionable { Image(systemName: "chevron.right").accessibilityHidden(true) }
+        }
+        .font(.subheadline.weight(.semibold))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 11)
+        .background(.regularMaterial, in: .capsule)
+        .contentShape(.capsule)
     }
 }

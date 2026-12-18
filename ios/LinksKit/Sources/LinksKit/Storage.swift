@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -7,6 +8,36 @@ import UniformTypeIdentifiers
 enum CacheLocation {
     @TaskLocal static var testRoot: URL? = nil
     static var root: URL { testRoot ?? LinksConfig.sharedContainer }
+}
+
+public enum PendingLinkOpen {
+    public static let notificationName = "com.tpcomm.links.pending-link-open"
+    private static var fileURL: URL { CacheLocation.root.appending(path: "pending-link-open") }
+
+    @discardableResult
+    public static func enqueue(_ linkID: Int) -> Bool {
+        do {
+            try Data(String(linkID).utf8).write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public static func take() -> Int? {
+        guard let value = try? String(contentsOf: fileURL, encoding: .utf8),
+              (try? FileManager.default.removeItem(at: fileURL)) != nil else { return nil }
+        return Int(value)
+    }
+
+    public static func notify() {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName(rawValue: notificationName as CFString), nil, nil, true)
+    }
+
+    static func clear() {
+        try? FileManager.default.removeItem(at: fileURL)
+    }
 }
 
 /// The last inbox the app saw, written to the App Group so the widget can draw instantly
