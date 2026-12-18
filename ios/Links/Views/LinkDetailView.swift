@@ -53,6 +53,7 @@ private struct LinkPage: View {
     @State private var reporting = false
     @State private var blocking = false
     @State private var nudging = false
+    @State private var sendingToChat = false
     /// Set by Delete, Report and Block, which go back first and act once the page has gone, so
     /// the page doesn't turn into "Link Deleted" on its way out.
     @State private var afterLeaving: (@MainActor () async -> Void)?
@@ -132,6 +133,7 @@ private struct LinkPage: View {
         }
         .linkNoteEditor(link, isPresented: $editingNote, draft: $noteDraft)
         .linkModeration(link, reporting: $reporting, blocking: $blocking, perform: leave)
+        .sheet(isPresented: $sendingToChat) { SendToChatSheet(link: link) }
         .onDisappear {
             guard let work = afterLeaving else { return }
             afterLeaving = nil
@@ -352,6 +354,7 @@ private struct LinkPage: View {
                         editingNote = true
                     }
                 }
+                SendToChatButton(link: link, isPresented: $sendingToChat)
                 CopyLinkButton(link: link)
                 if !mine {
                     Section {
