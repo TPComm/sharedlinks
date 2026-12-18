@@ -441,6 +441,8 @@ public enum InboxFilter: String, CaseIterable, Sendable, Identifiable {
 }
 
 public struct InboxSearchSender: Identifiable, Sendable {
+    public static let unfilteredLabel = "Any Sender"
+
     public let id: String
     public let label: String
 }
@@ -659,9 +661,10 @@ public extension InboxState {
         }
         return idsByName.flatMap { name, ids in
             let idsBySuffix = Dictionary(grouping: ids) { String($0.suffix(6)) }
+            let needsQualifier = ids.count > 1 || name == InboxSearchSender.unfilteredLabel
             return ids.map { id in
                 let suffix = String(id.suffix(6))
-                let label = ids.count == 1 ? name : "\(name) (\(idsBySuffix[suffix]?.count == 1 ? suffix : id))"
+                let label = needsQualifier ? "\(name) (\(idsBySuffix[suffix]?.count == 1 ? suffix : id))" : name
                 return InboxSearchSender(id: id, label: label)
             }
         }.sorted {
