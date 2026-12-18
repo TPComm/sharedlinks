@@ -16,6 +16,7 @@ struct LinkRow: View {
     @State private var reporting = false
     @State private var blocking = false
     @State private var choosingReaction = false
+    @State private var sendingToChat = false
     /// The react button grows with Dynamic Type (to a point) and stays centred on the top line.
     @ScaledMetric(relativeTo: .footnote) private var scaledReactGlyph: CGFloat = 20
     @ScaledMetric(relativeTo: .footnote) private var topLineCenter: CGFloat = 9
@@ -91,6 +92,7 @@ struct LinkRow: View {
         // The preview is hosted in its own view graph, which doesn't inherit AppModel; without
         // it ThumbnailView's @Environment lookup crashes on every long-press.
         .contextMenu { menu } preview: { LinkPreviewCard(link: link).environment(model) }
+        .sheet(isPresented: $sendingToChat) { SendToChatSheet(link: link) }
         .customReactionPicker(isPresented: $choosingReaction) { emoji in
             Task { await model.react(link, emoji) }
         }
@@ -266,6 +268,8 @@ struct LinkRow: View {
             ShareLink(item: link.shareableURL, subject: Text(link.displayTitle), preview: link.sharePreview) {
                 Label("Share…", systemImage: "square.and.arrow.up")
             }
+            SendToChatButton(link: link, isPresented: $sendingToChat)
+                .environment(model)
             CopyLinkButton(link: link)
         }
 

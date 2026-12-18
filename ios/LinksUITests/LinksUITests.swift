@@ -1626,6 +1626,51 @@ final class LinksUITests: XCTestCase {
         XCTAssertEqual(link.groupID, chat.id)
     }
 
+    func testSendingALinkToAnotherChatWithANewNote() throws {
+        let meID = try server.state(as: server.me).me
+        let source = try server.startChat(name: "Source \(shortID())", members: [meID], as: server.friend)
+        leaveAfterwards(source.id)
+        let target = try server.startChat(name: "Destination \(shortID())", members: [meID], as: server.friend)
+        leaveAfterwards(target.id)
+        let link = try server.add(uniqueURL(), note: "Original note", to: source.id, as: server.friend)
+
+        launch()
+        pickChat(source.name)
+        let row = waitForRow(link, in: "toWatch")
+        menu(on: row, item: "Send to Chat…").tap()
+        let picker = app.buttons["sendToChat.chat"]
+        XCTAssert(picker.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["sendToChat.send"].isEnabled)
+        app.buttons["Cancel"].tap()
+        XCTAssert(picker.waitForNonExistence(timeout: 5))
+
+        row.tap()
+        let more = app.buttons["linkPage.more"]
+        XCTAssert(more.waitForExistence(timeout: 5))
+        more.tap()
+        app.buttons["Send to Chat…"].tap()
+        XCTAssert(picker.waitForExistence(timeout: 5))
+        picker.tap()
+        let destination = app.buttons[target.name].firstMatch
+        XCTAssert(destination.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons[source.name].exists)
+        destination.tap()
+        let note = app.textFields["sendToChat.note"]
+        XCTAssertNotEqual(note.value as? String, link.note)
+        type("New note", into: note)
+        app.buttons["sendToChat.send"].tap()
+
+        XCTAssert(picker.waitForNonExistence(timeout: 10))
+        XCTAssert(page(link).exists, "sending should stay on the original link")
+        let forwarded = try server.eventually("the link in the destination chat") {
+            try server.state(as: server.friend).links.first { $0.groupID == target.id && $0.url == link.url }
+        }
+        XCTAssertNotEqual(forwarded.id, link.id)
+        XCTAssertEqual(forwarded.addedBy, meID)
+        XCTAssertEqual(forwarded.note, "New note")
+        XCTAssertEqual(try server.state(as: server.friend).link(link.id)?.note, "Original note")
+    }
+
     func testTheChatPickerFiltersEveryList() throws {
         let meID = try server.state(as: server.me).me
         let name = "Picker \(shortID())"
@@ -1941,8 +1986,7 @@ final class LinksUITests: XCTestCase {
         change.tap()
         let option = app.buttons[title]
         XCTAssert(option.waitForExistence(timeout: 5), "Change Duration… did not show \(title)")
-        XCTAssert(option.wait(for: \.isHittable, toEqual: true, timeout: 5),
-                  "Mute duration option \(title) is not hittable")
+        // Let tap resolve the hit point without a predicate waiter interrupting the AX lookup.
         option.tap()
     }
 
