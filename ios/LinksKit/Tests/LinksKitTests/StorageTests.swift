@@ -23,6 +23,36 @@ struct PendingLinkOpenTests {
             #expect(PendingLinkOpen.take() == nil)
         }
     }
+
+    @Test func enqueueDuringTakeSurvives() async throws {
+        try await withTempCache { dir in
+            try #require(PendingLinkOpen.enqueue(42))
+            let manager = FileManager.default
+            let previous = manager.delegate
+            let writer = EnqueueOnRemoval(directory: dir)
+            manager.delegate = writer
+            defer { manager.delegate = previous }
+
+            #expect(PendingLinkOpen.take() == 42)
+            try #require(writer.enqueued)
+            #expect(PendingLinkOpen.take() == 43)
+            #expect(PendingLinkOpen.take() == nil)
+        }
+    }
+
+    private final class EnqueueOnRemoval: NSObject, FileManagerDelegate {
+        let directory: URL
+        private(set) var enqueued = false
+
+        init(directory: URL) { self.directory = directory }
+
+        func fileManager(_ fileManager: FileManager, shouldRemoveItemAt url: URL) -> Bool {
+            if url.deletingLastPathComponent().lastPathComponent == directory.lastPathComponent, !enqueued {
+                enqueued = CacheLocation.$testRoot.withValue(directory) { PendingLinkOpen.enqueue(43) }
+            }
+            return true
+        }
+    }
 }
 
 @Suite("Inbox cache")
