@@ -23,6 +23,20 @@ struct PendingLinkOpenTests {
             #expect(PendingLinkOpen.take() == nil)
         }
     }
+
+    @Test func enqueueDuringTakeSurvives() async throws {
+        try await withTempCache { _ in
+            try #require(PendingLinkOpen.enqueue(42))
+            let first = PendingLinkOpen.$beforeCleanup.withValue({
+                #expect(PendingLinkOpen.enqueue(43))
+            }) {
+                PendingLinkOpen.take()
+            }
+            #expect(first == 42)
+            #expect(PendingLinkOpen.take() == 43)
+            #expect(PendingLinkOpen.take() == nil)
+        }
+    }
 }
 
 @Suite("Inbox cache")
