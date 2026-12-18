@@ -410,6 +410,42 @@ final class LinksUITests: XCTestCase {
         XCTAssert(friendRow.exists)
     }
 
+    func testSearchDistinguishesASenderNamedAnySender() throws {
+        let api = server!
+        let defaultLabel = "Any Sender"
+        addTeardownBlock { try api.rename(to: "Friend", as: api.friend) }
+        try api.rename(to: defaultLabel, as: api.friend)
+        let name = "Search \(shortID())"
+        let me = try api.state(as: api.me).me
+        let chat = try api.startChat(name: name, members: [me], as: api.friend)
+        leaveAfterwards(chat.id)
+        let mine = try api.add(uniqueURL(), to: chat.id, as: api.me)
+        let friends = try api.add(uniqueURL(), to: chat.id, as: api.friend)
+
+        launch()
+        app.tabBars.buttons["Search"].tap()
+        pickChat(name)
+        let myRow = waitForRow(mine, in: "all")
+        let friendRow = waitForRow(friends, in: "all")
+        let sender = app.buttons["search.sender"]
+        XCTAssertEqual(sender.value as? String, defaultLabel)
+
+        sender.tap()
+        let namedSender = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", defaultLabel)).element(boundBy: 1)
+        XCTAssert(namedSender.waitForExistence(timeout: 5))
+        namedSender.tap()
+        XCTAssert(myRow.waitForNonExistence(timeout: 5))
+        XCTAssert(friendRow.exists)
+        let selectedLabel = try XCTUnwrap(sender.value as? String)
+        XCTAssertNotEqual(selectedLabel, defaultLabel, "An active sender filter must not read as unfiltered")
+
+        sender.tap()
+        app.buttons[defaultLabel].tap()
+        XCTAssert(myRow.waitForExistence(timeout: 5))
+        XCTAssert(friendRow.exists)
+        XCTAssertEqual(sender.value as? String, defaultLabel)
+    }
+
     func testFavoritesFromLinkPageAndRowCanBeSearchedAndRemoved() throws {
         let word = "weekend"
         let first = try seed(by: server.friend, note: "Pasta recipe for the weekend")
