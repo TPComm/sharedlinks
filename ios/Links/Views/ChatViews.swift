@@ -35,16 +35,13 @@ struct ChatPicker: View {
     }
 
     private func picker(at now: Date) -> some View {
-        @Bindable var model = model
-        return Menu {
-            Picker("Chat", selection: $model.chat) {
-                Label("All Chats", systemImage: "tray.full").tag(Int?.none)
-                ForEach(inbox.groups) { group in
-                    Label(inbox.destinationTitle(of: group), systemImage: group.isMuted(at: now) ? "bell.slash" : "bubble.left.and.bubble.right")
-                        .tag(Int?.some(group.id))
+        Menu {
+            Section {
+                choice("All Chats", icon: "tray.full", id: nil)
+                ForEach(inbox.recentChats(limit: 4)) { group in
+                    choice(inbox.destinationTitle(of: group), icon: chatIcon(for: group, at: now), id: group.id)
                 }
             }
-            .pickerStyle(.inline)
             if let group = selected {
                 Section(inbox.destinationTitle(of: group)) {
                     Button("Chat Info", systemImage: "info.circle") { infoGroup = group }
@@ -68,7 +65,7 @@ struct ChatPicker: View {
             }
         } label: {
             Label(selected.map(inbox.destinationTitle(of:)) ?? "All Chats",
-                  systemImage: selected?.isMuted(at: now) == true ? "bell.slash" : "bubble.left.and.bubble.right")
+                  systemImage: selected.map { chatIcon(for: $0, at: now) } ?? "tray.full")
                 .labelStyle(.titleAndIcon)
                 .lineLimit(1)
         }
@@ -98,46 +95,49 @@ struct ChatPicker: View {
             }
         }
     }
+
+    private func choice(_ title: String, icon: String, id: Int?) -> some View {
+        Button(title, systemImage: model.chat == id ? "checkmark" : icon) { model.chat = id }
+            .accessibilityAddTraits(model.chat == id ? .isSelected : [])
+    }
+
+    private func chatIcon(for group: LinkGroup, at now: Date) -> String {
+        if group.isMuted(at: now) { return "bell.slash" }
+        return group.isDirect ? "person.crop.circle" : "person.2.fill"
+    }
 }
 
-/// A compact list alongside the existing picker, with per-chat notification shortcuts.
 struct ChatListView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var infoPath: [Int] = []
     @State private var muting: LinkGroup?
     @State private var saving: Set<Int> = []
     @State private var failure: String?
 
+    private var inbox: InboxState { model.inbox }
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $infoPath) {
             TimelineView(.everyMinute) { context in
-                List(model.inbox.groups) { group in
-                    NavigationLink(value: group.id) {
-                        HStack {
-                            Text(model.inbox.destinationTitle(of: group))
-                            Spacer()
-                            if group.isMuted(at: context.date) {
-                                Image(systemName: "bell.slash")
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityLabel("Muted")
-                                    .accessibilityIdentifier("chat.muted.\(group.id)")
-                            }
-                        }
-                    }
-                    .accessibilityIdentifier("chat.row.\(group.id)")
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        if group.muted != nil {
-                            Button(group.isMuted(at: context.date) ? "Unmute" : "Mute",
-                                   systemImage: group.isMuted(at: context.date) ? "bell" : "bell.slash") {
-                                if group.isMuted() { save(group, muted: false) } else { muting = group }
-                            }
-                            .tint(.indigo)
-                            .disabled(saving.contains(group.id))
+                let matches = inbox.chats(matching: query)
+                List {
+                    chatSection("People", groups: matches.filter(\.isDirect), at: context.date)
+                    chatSection("Groups", groups: matches.filter { !$0.isDirect }, at: context.date)
+                }
+                .overlay {
+                    if matches.isEmpty {
+                        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            ContentUnavailableView("No Chats", systemImage: "bubble.left.and.bubble.right")
+                        } else {
+                            ContentUnavailableView.search(text: query)
                         }
                     }
                 }
             }
             .navigationTitle("Chats")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats or people")
             .navigationDestination(for: Int.self) { groupID in
                 ChatInfoView(groupID: groupID) { link in
                     dismiss()
@@ -155,6 +155,87 @@ struct ChatListView: View {
             }
             .failureAlert($failure)
         }
+    }
+
+    @ViewBuilder private func chatSection(_ title: String, groups: [LinkGroup], at now: Date) -> some View {
+        if !groups.isEmpty {
+            Section(title) {
+                ForEach(groups) { group in
+                    chatRow(group, at: now)
+                }
+            }
+        }
+    }
+
+    private func chatRow(_ group: LinkGroup, at now: Date) -> some View {
+        let title = inbox.destinationTitle(of: group)
+        let people = inbox.otherMembers(of: group)
+        let muted = group.isMuted(at: now)
+        return HStack(spacing: 8) {
+            Button {
+                model.chat = group.id
+                dismiss()
+            } label: {
+                HStack(spacing: 10) {
+                    if group.isDirect, let peer = people.first {
+                        AvatarView(user: peer, size: 30)
+                    } else {
+                        Image(systemName: group.isDirect ? "person.crop.circle" : "person.2.fill")
+                            .foregroundStyle(.tint)
+                            .frame(width: 30)
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).foregroundStyle(.primary)
+                        if !group.isDirect {
+                            Text(groupSummary(group, people: people))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat.row.\(group.id)")
+            .accessibilityAddTraits(model.chat == group.id ? .isSelected : [])
+
+            if muted {
+                Image(systemName: "bell.slash")
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Muted")
+                    .accessibilityIdentifier("chat.muted.\(group.id)")
+            }
+
+            Button {
+                infoPath.append(group.id)
+            } label: {
+                Image(systemName: "info.circle")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Chat Info for \(title)")
+            .accessibilityIdentifier("chat.info.\(group.id)")
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if group.muted != nil {
+                Button(muted ? "Unmute" : "Mute", systemImage: muted ? "bell" : "bell.slash") {
+                    if group.isMuted() { save(group, muted: false) } else { muting = group }
+                }
+                .tint(.indigo)
+                .disabled(saving.contains(group.id))
+            }
+        }
+    }
+
+    private func groupSummary(_ group: LinkGroup, people: [LinkUser]) -> String {
+        let count = group.members.count
+        let members = count == 1 ? "1 member" : "\(count) members"
+        let names = people.prefix(3).map(\.name).joined(separator: ", ")
+        return names.isEmpty ? members : "\(members) · \(names)"
     }
 
     private func save(_ group: LinkGroup, muted: Bool, until: Date? = nil) {
@@ -494,15 +575,20 @@ struct ChatSheetView: View {
         }
     }
 
+    private var opensDirectChat: Bool { sheet == .start && picked.count == 1 }
+
     var body: some View {
         NavigationStack {
             Form {
                 if case .addPeople = sheet {} else {
                     Section {
                         TextField(namePrompt, text: $name)
+                            .disabled(opensDirectChat)
                             .accessibilityIdentifier("chat.name")
                     } footer: {
-                        Text("Leave it empty to name the chat after the people in it.")
+                        Text(opensDirectChat
+                             ? "This opens your direct chat. Pick at least two people to start a group."
+                             : "Leave it empty to name the chat after the people in it.")
                     }
                 }
                 if !people.isEmpty {
@@ -539,7 +625,7 @@ struct ChatSheetView: View {
                     Button("Cancel", role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(sheet == .start ? "Start" : "Done") { save() }
+                    Button(opensDirectChat ? "Open Chat" : sheet == .start ? "Start" : "Done") { save() }
                         .disabled(!canSave || saving)
                         .accessibilityIdentifier("chat.save")
                 }

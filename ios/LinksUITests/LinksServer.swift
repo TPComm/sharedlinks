@@ -164,6 +164,10 @@ struct LinksServer: Sendable {
         _ = try send("DELETE", "api/groups/\(id)", as: token)
     }
 
+    func acceptInvite(_ invite: String, as token: String) throws {
+        _ = try send("POST", "api/invites/accept", json: ["token": invite], as: token)
+    }
+
     func chatInvite(to groupID: Int, as token: String) throws -> String {
         struct Made: Decodable { struct Link: Decodable { let url: String }; let link: Link }
         let data = try send("POST", "api/groups/\(groupID)/link", json: [:], as: token)

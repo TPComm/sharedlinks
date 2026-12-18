@@ -134,6 +134,42 @@ struct GroupsTests {
         #expect(inbox.destinationTitle(of: try #require(inbox.group(2))) == "Film club")
     }
 
+    @Test func looksUpDirectChatsByPeerWithoutMatchingTwoPersonGroups() {
+        #expect(state.directChat(with: "user_ALEX") == nil)
+        let direct = LinkGroup(id: 4, isDirect: true, members: ["user_ME", "user_ALEX"])
+        let inbox = state.updating(direct)
+        #expect(inbox.directChat(with: "user_ALEX") == direct)
+        #expect(inbox.directChat(with: "user_SAM") == nil)
+    }
+
+    @Test func findsChatsByTitleOrMemberWithoutCollapsingSameNameChats() {
+        let direct = LinkGroup(id: 4, isDirect: true, members: ["user_ME", "user_ALEX"])
+        let inbox = state.updating(direct)
+        #expect(inbox.chats(matching: "  fIlM  ").map(\.id) == [2])
+        #expect(inbox.chats(matching: "alex kim").map(\.id) == [1, 3, 4])
+        #expect(inbox.chats(matching: "no match").isEmpty)
+        #expect(inbox.chats(matching: " ") == inbox.groups)
+    }
+
+    @Test func limitsRecentChatsByLatestLinkOrCreationDate() throws {
+        let epoch = Date(timeIntervalSince1970: 0)
+        var older = try #require(state.links.first)
+        older.groupID = 1
+        older.addedAt = epoch.addingTimeInterval(10)
+        var newer = older
+        newer.groupID = 2
+        newer.addedAt = epoch.addingTimeInterval(30)
+        var newest = older
+        newest.addedAt = epoch.addingTimeInterval(40)
+        let inbox = InboxState(me: state.me, users: state.users, groups: [
+            LinkGroup(id: 1, createdAt: epoch),
+            LinkGroup(id: 2, createdAt: epoch),
+            LinkGroup(id: 3, createdAt: epoch.addingTimeInterval(35)),
+            LinkGroup(id: 4, createdAt: epoch)
+        ], links: [older, newest, newer])
+        #expect(inbox.recentChats(limit: 3).map(\.id) == [1, 3, 2])
+    }
+
     @Test func aLinkGoesToItsChatsMembers() throws {
         #expect(state.recipients(in: state.group(2)).map(\.id) == ["user_SAM"])
         #expect(state.recipients(in: state.group(1)).map(\.id) == ["user_SAM", "user_ALEX"])
