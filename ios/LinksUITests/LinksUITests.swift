@@ -628,6 +628,22 @@ final class LinksUITests: XCTestCase {
         XCTAssertFalse(app.buttons["linkPage.markWatched"].exists, "still offers Mark as Watched")
     }
 
+    func testNewLinkDeepLinkClosesInAppBrowser() throws {
+        let link = try seed(by: server.friend)
+        let add = URL(string: "sharedlinks://add")!
+        launch(opening: [add])
+        waitForRow(link, in: "toWatch").tap()
+        XCTAssert(page(link).waitForExistence(timeout: 5), "no page for the link")
+
+        app.buttons["linkPage.watch"].tap()
+        let close = app.buttons["Close"]
+        XCTAssert(close.waitForExistence(timeout: safariLaunch), "the in-app browser didn't open")
+
+        app.openInApp(add)
+        XCTAssert(app.textFields["addLink.text"].waitForExistence(timeout: 10), "New Link stuck behind the in-app browser")
+        XCTAssertFalse(close.exists, "in-app browser stayed open after the New Link deep link")
+    }
+
     func testSentLinksPageShowsWhoHasSeenIt() throws {
         let link = try seed(by: server.me)
         launch()

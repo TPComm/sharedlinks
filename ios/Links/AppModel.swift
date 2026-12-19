@@ -64,6 +64,9 @@ final class AppModel {
     var showFeatureTours = false
     /// Swipe Through, while it's open.
     var swipeQueue: SwipeQueue?
+    @ObservationIgnored private weak var inAppBrowser: SFSafariViewController?
+    @ObservationIgnored private var inAppBrowserTask: Task<Void, Never>?
+    private var isInAppBrowserOpen: Bool { inAppBrowser?.presentingViewController != nil }
     var shouldPresentFeatureTours: Bool {
         #if DEBUG
         if droppingFeatureTourPresentation { return false }
@@ -228,6 +231,7 @@ final class AppModel {
         featureTourRequest = nil
         isProfileOpen = false
         swipeQueue = nil
+        dismissInAppBrowser()
         pushRegistered = false
         registeredToken = nil
         SessionStore.clear()
@@ -748,7 +752,7 @@ final class AppModel {
             requestNotificationPermission()
             return
         }
-        guard isSignedIn, !showTour, featureTourRequest == nil, !showClaimSheet, !showAddSheet, !isProfileOpen, chatSheet == nil, !Self.isUITesting else { return }
+        guard isSignedIn, !showTour, featureTourRequest == nil, !showClaimSheet, !showAddSheet, !isProfileOpen, chatSheet == nil, !isInAppBrowserOpen, !Self.isUITesting else { return }
         startTour()
     }
 
@@ -769,6 +773,7 @@ final class AppModel {
         if isProfileOpen { return "profile open" }
         if chatSheet != nil { return "chat sheet open" }
         if swipeQueue != nil { return "Swipe Through open" }
+        if isInAppBrowserOpen { return "in-app browser open" }
         return nil
     }
 
@@ -1147,16 +1152,51 @@ final class AppModel {
             .flatMap(LinkBrowser.init(rawValue:)) ?? .inApp
         let window = app.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive && $0.keyWindow != nil }?.keyWindow
-        Task {
+        inAppBrowserTask?.cancel()
+        inAppBrowserTask = Task {
             guard let url = await preference.fallbackURL(for: link.url, openingExternally: { url, universalLinksOnly in
                 let options: [UIApplication.OpenExternalURLOptionsKey: Any] =
                     universalLinksOnly ? [.universalLinksOnly: true] : [:]
                 return await app.open(url, options: options)
-            }), let window, window.isKeyWindow, let root = window.rootViewController else { return }
+            }), !Task.isCancelled, let window, window.isKeyWindow, let root = window.rootViewController else { return }
             var presenter = root
             while let presented = presenter.presentedViewController { presenter = presented }
             guard !(presenter is SFSafariViewController), !presenter.isBeingDismissed else { return }
-            presenter.present(SFSafariViewController(url: url), animated: true)
+            let browser = SFSafariViewController(url: url)
+            inAppBrowser = browser
+            presenter.present(browser, animated: true)
+        }
+    }
+
+    private func dismissInAppBrowser(then after: (@MainActor () -> Void)? = nil) {
+        inAppBrowserTask?.cancel()
+        inAppBrowserTask = nil
+        guard let browser = inAppBrowser, let presenter = browser.presentingViewController else {
+            inAppBrowser = nil
+            after?()
+            return
+        }
+        inAppBrowser = nil
+        if browser.isBeingDismissed {
+            if let coordinator = browser.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { _ in
+                    MainActor.assumeIsolated { after?() }
+                }
+            } else {
+                after?()
+            }
+            return
+        }
+        presenter.dismiss(animated: false) {
+            MainActor.assumeIsolated { after?() }
+        }
+    }
+
+    func openAddSheet(prefill: String = "") {
+        swipeQueue = nil
+        addPrefill = prefill
+        dismissInAppBrowser {
+            self.showAddSheet = true
         }
     }
 
@@ -1170,9 +1210,7 @@ final class AppModel {
             // A shared /l/ link, e.g. tapped in Messages: its page, when it's in my inbox.
             showPage { $0.token == token }
         case .add:
-            swipeQueue = nil
-            addPrefill = ""
-            showAddSheet = true
+            openAddSheet()
         case .invite(let invite):
             if token == nil {
                 pendingInvite = invite
@@ -1200,6 +1238,7 @@ final class AppModel {
             }
         case .inbox:
             swipeQueue = nil
+            dismissInAppBrowser()
         case nil:
             break
         }
@@ -1231,6 +1270,7 @@ final class AppModel {
     /// A chat's lists, from a deep link: the tab showing goes back to its list, off any link page.
     private func showChat(_ id: Int) {
         swipeQueue = nil
+        dismissInAppBrowser()
         chat = id
         if tab == .favorites { tab = .toWatch }
         paths[tab] = []
@@ -1244,6 +1284,7 @@ final class AppModel {
     /// A link's page on the tab whose list has it, e.g. from a widget.
     func showPage(_ link: SharedLink) {
         swipeQueue = nil
+        dismissInAppBrowser()
         if let chat, link.groupID != chat { self.chat = nil } // e.g. a push from another chat
         let tab = InboxTab(inbox.home(of: link))
         self.tab = tab
