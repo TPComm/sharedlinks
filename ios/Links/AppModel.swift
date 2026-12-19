@@ -74,6 +74,8 @@ final class AppModel {
         return showFeatureTours
     }
     #if DEBUG
+    @ObservationIgnored private var holdAutomaticTourUntilSafariOpens =
+        ProcessInfo.processInfo.environment["LINKS_TEST_HOLD_AUTOMATIC_TOUR_UNTIL_SAFARI_OPENS"] == "1"
     private let holdDroppedFeatureTourForReplay =
         ProcessInfo.processInfo.environment["LINKS_TEST_DROP_FEATURE_TOUR_PRESENTATION"] == "until-replay"
     private var dropNextFeatureTourPresentation =
@@ -151,6 +153,9 @@ final class AppModel {
         if ProcessInfo.processInfo.environment["LINKS_COMPLETE_ONBOARDING"] == "1" {
             Onboarding.shared.completeTour()
             tourCompleted = true
+        }
+        if holdAutomaticTourUntilSafariOpens {
+            finishedNotificationPermission = true
         }
         if ProcessInfo.processInfo.environment["LINKS_TEST_OPEN_NEW_LINK_ON_LAUNCH"] == "1" {
             showAddSheet = true
@@ -778,6 +783,9 @@ final class AppModel {
     }
 
     private func showFeatureToursIfNeeded() {
+        #if DEBUG
+        if holdAutomaticTourUntilSafariOpens { return }
+        #endif
         if let reason = automaticFeatureTourBlocker {
             tourLog.notice("Deferring feature tour: \(reason, privacy: .public)")
             return
@@ -1164,6 +1172,17 @@ final class AppModel {
             guard !(presenter is SFSafariViewController), !presenter.isBeingDismissed else { return }
             let browser = SFSafariViewController(url: url)
             inAppBrowser = browser
+            #if DEBUG
+            if holdAutomaticTourUntilSafariOpens {
+                presenter.present(browser, animated: true) {
+                    MainActor.assumeIsolated {
+                        self.holdAutomaticTourUntilSafariOpens = false
+                        self.showTourIfNeeded()
+                    }
+                }
+                return
+            }
+            #endif
             presenter.present(browser, animated: true)
         }
     }

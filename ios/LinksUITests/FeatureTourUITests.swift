@@ -217,8 +217,31 @@ final class FeatureTourUITests: XCTestCase {
         XCTAssert(app.buttons["featureTour.skip"].waitForNonExistence(timeout: 20))
     }
 
+    func testFeatureTourResumesAfterClosingInAppSafari() throws {
+        let link = try server.add("https://links-e2e.invalid/\(UUID().uuidString.lowercased())", as: server.friend)
+        defer { try? server.delete(link.id, as: server.friend) }
+        launch(reset: true, holdAutomaticTourUntilSafariOpens: true)
+
+        let row = app.collectionViews["links.toWatch"].buttons["link.\(link.id)"]
+        XCTAssert(row.waitForExistence(timeout: 20), "the link did not appear in Queue")
+        row.tap()
+        let watch = app.buttons["linkPage.watch"]
+        XCTAssert(watch.waitForExistence(timeout: 10), "the link page did not open")
+        watch.tap()
+
+        let close = app.buttons["Close"]
+        XCTAssert(close.waitForExistence(timeout: 30), "the in-app browser did not open")
+        XCTAssertFalse(app.buttons["featureTour.skip"].exists, "the feature tour opened over Safari")
+        close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssert(close.waitForNonExistence(timeout: 10), "the in-app browser did not close")
+
+        XCTAssert(waitForTitle("Make Links Yours"), "the automatic feature tour did not resume after closing Safari")
+        app.buttons["featureTour.skip"].tap()
+        XCTAssert(app.buttons["featureTour.skip"].waitForNonExistence(timeout: 20))
+    }
+
     private func launch(reset: Bool, dropPresentation: String? = nil, openNewLink: Bool = false,
-                        swipeQueueLinkID: Int? = nil) {
+                        swipeQueueLinkID: Int? = nil, holdAutomaticTourUntilSafariOpens: Bool = false) {
         app.launchEnvironment = [
             "LINKS_TEST_NOTIFICATION_TIMEOUT_SECONDS": "150",
             "LINKS_SERVER_URL": server.url.absoluteString,
@@ -230,6 +253,7 @@ final class FeatureTourUITests: XCTestCase {
         app.launchEnvironment["LINKS_TEST_DROP_FEATURE_TOUR_PRESENTATION"] = dropPresentation
         if openNewLink { app.launchEnvironment["LINKS_TEST_OPEN_NEW_LINK_ON_LAUNCH"] = "1" }
         if let swipeQueueLinkID { app.launchEnvironment["LINKS_TEST_OPEN_SWIPE_QUEUE_ON_LAUNCH"] = String(swipeQueueLinkID) }
+        if holdAutomaticTourUntilSafariOpens { app.launchEnvironment["LINKS_TEST_HOLD_AUTOMATIC_TOUR_UNTIL_SAFARI_OPENS"] = "1" }
         app.prepareToQuit()
         app.launch()
     }
