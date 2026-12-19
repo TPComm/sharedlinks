@@ -66,6 +66,9 @@ final class AppModel {
     var swipeQueue: SwipeQueue?
     @ObservationIgnored private weak var inAppBrowser: SFSafariViewController?
     @ObservationIgnored private var inAppBrowserTask: Task<Void, Never>?
+    @ObservationIgnored private lazy var inAppBrowserDelegate = InAppBrowserDelegate { [weak self] browser in
+        self?.retryTourAfterClosingBrowser(browser)
+    }
     private var isInAppBrowserOpen: Bool { inAppBrowser?.presentingViewController != nil }
     var shouldPresentFeatureTours: Bool {
         #if DEBUG
@@ -74,6 +77,8 @@ final class AppModel {
         return showFeatureTours
     }
     #if DEBUG
+    @ObservationIgnored private var holdAutomaticTourUntilSafariOpens =
+        ProcessInfo.processInfo.environment["LINKS_TEST_HOLD_AUTOMATIC_TOUR_UNTIL_SAFARI_OPENS"] == "1"
     private let holdDroppedFeatureTourForReplay =
         ProcessInfo.processInfo.environment["LINKS_TEST_DROP_FEATURE_TOUR_PRESENTATION"] == "until-replay"
     private var dropNextFeatureTourPresentation =
@@ -151,6 +156,9 @@ final class AppModel {
         if ProcessInfo.processInfo.environment["LINKS_COMPLETE_ONBOARDING"] == "1" {
             Onboarding.shared.completeTour()
             tourCompleted = true
+        }
+        if holdAutomaticTourUntilSafariOpens {
+            finishedNotificationPermission = true
         }
         if ProcessInfo.processInfo.environment["LINKS_TEST_OPEN_NEW_LINK_ON_LAUNCH"] == "1" {
             showAddSheet = true
@@ -778,6 +786,9 @@ final class AppModel {
     }
 
     private func showFeatureToursIfNeeded() {
+        #if DEBUG
+        if holdAutomaticTourUntilSafariOpens { return }
+        #endif
         if let reason = automaticFeatureTourBlocker {
             tourLog.notice("Deferring feature tour: \(reason, privacy: .public)")
             return
@@ -1163,8 +1174,38 @@ final class AppModel {
             while let presented = presenter.presentedViewController { presenter = presented }
             guard !(presenter is SFSafariViewController), !presenter.isBeingDismissed else { return }
             let browser = SFSafariViewController(url: url)
+            browser.delegate = inAppBrowserDelegate
             inAppBrowser = browser
+            #if DEBUG
+            if holdAutomaticTourUntilSafariOpens {
+                presenter.present(browser, animated: true) {
+                    MainActor.assumeIsolated {
+                        self.holdAutomaticTourUntilSafariOpens = false
+                        self.showTourIfNeeded()
+                    }
+                }
+                return
+            }
+            #endif
             presenter.present(browser, animated: true)
+        }
+    }
+
+    private func retryTourAfterClosingBrowser(_ browser: SFSafariViewController) {
+        // Safari starts dismissing after it notifies the delegate.
+        DispatchQueue.main.async {
+            let retry: @MainActor () -> Void = {
+                guard self.inAppBrowser === browser else { return }
+                self.inAppBrowser = nil
+                self.showTourIfNeeded()
+            }
+            if let coordinator = browser.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { context in
+                    if !context.isCancelled { MainActor.assumeIsolated { retry() } }
+                }
+            } else {
+                retry()
+            }
         }
     }
 
@@ -1320,5 +1361,17 @@ final class AppModel {
             onFailure?()     // offline, the refresh below can't replace an optimistic change
             await refresh()  // refused, the server's copy wins anyway
         }
+    }
+}
+
+private final class InAppBrowserDelegate: NSObject, SFSafariViewControllerDelegate {
+    private let didFinish: @MainActor (SFSafariViewController) -> Void
+
+    init(didFinish: @escaping @MainActor (SFSafariViewController) -> Void) {
+        self.didFinish = didFinish
+    }
+
+    nonisolated func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        MainActor.assumeIsolated { didFinish(controller) }
     }
 }
