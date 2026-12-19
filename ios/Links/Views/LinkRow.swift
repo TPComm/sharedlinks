@@ -4,7 +4,6 @@ import TipKit
 
 struct LinkRow: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openURL) private var openURL
     @Environment(\.gestureTipsLinkID) private var gestureTipsLinkID
     let link: SharedLink
     /// The tab whose list has this row; the link's page opens on top of it.
@@ -224,9 +223,9 @@ struct LinkRow: View {
     }
 
     @ViewBuilder private var menu: some View {
-        // The fast path: straight out to TikTok, marking it watched (a row tap shows its page).
+        // The fast path: open the link and mark it watched (a row tap shows its page).
         Button {
-            model.open(link, with: openURL)
+            model.open(link)
         } label: {
             Label("Open in \(link.platform.opener)", systemImage: "arrow.up.forward.app")
         }

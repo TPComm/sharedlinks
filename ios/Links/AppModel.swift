@@ -1,6 +1,7 @@
 import AuthenticationServices
 import LinksKit
 import OSLog
+import SafariServices
 import SwiftUI
 import TipKit
 import UserNotifications
@@ -1130,20 +1131,33 @@ final class AppModel {
         await refresh() // brings their links, marks and reactions back
     }
 
-    /// Opens it in TikTok (or wherever; universal links) and counts it as watched, from a link's
-    /// page or a row's long-press menu. A page stays underneath, with Mark as Not Watched to undo.
-    func open(_ link: SharedLink, with openURL: OpenURLAction) {
+    /// Opens the link and counts it as watched. Its page stays underneath, with Mark as Not Watched to undo.
+    func open(_ link: SharedLink) {
+        let app = UIApplication.shared
         if inbox.isUnwatched(link) {
             // Send the mark before leaving: once TikTok is in front, this app gets suspended.
             // (One short request, well inside the background time iOS grants.)
-            let app = UIApplication.shared
             let background = app.beginBackgroundTask(withName: "Mark watched", expirationHandler: nil)
             Task {
                 await setSeen(link, true)
                 app.endBackgroundTask(background)
             }
         }
-        openURL(link.url)
+        let preference = UserDefaults.standard.string(forKey: LinkBrowser.defaultsKey)
+            .flatMap(LinkBrowser.init(rawValue:)) ?? .inApp
+        let window = app.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.keyWindow != nil }?.keyWindow
+        Task {
+            guard let url = await preference.fallbackURL(for: link.url, openingExternally: { url, universalLinksOnly in
+                let options: [UIApplication.OpenExternalURLOptionsKey: Any] =
+                    universalLinksOnly ? [.universalLinksOnly: true] : [:]
+                return await app.open(url, options: options)
+            }), let window, window.isKeyWindow, let root = window.rootViewController else { return }
+            var presenter = root
+            while let presented = presenter.presentedViewController { presenter = presented }
+            guard !(presenter is SFSafariViewController), !presenter.isBeingDismissed else { return }
+            presenter.present(SFSafariViewController(url: url), animated: true)
+        }
     }
 
     func handle(_ url: URL) {

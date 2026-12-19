@@ -5,7 +5,7 @@ import SwiftUI
 /// Add a stable case in display order, its page content below, and a UI test assertion.
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
-    case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher
+    case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
 
     var id: String { rawValue }
 
@@ -97,6 +97,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .chatSwitcher:
             Page(symbol: "bubble.left.and.bubble.right", title: "Find Any Chat",
                  body: "The chat menu shows recent chats. Tap Chats… to find a person or group. Tap a chat to switch to it, or its info button for details.",
+                 action: nil)
+        case .linkBrowser:
+            Page(symbol: "safari", title: "Open Links Without Leaving",
+                 body: "Links still open in their own apps when available. Otherwise, they open right here. To use your default browser instead, go to Profile → Settings → Open links in.",
                  action: nil)
         }
     }

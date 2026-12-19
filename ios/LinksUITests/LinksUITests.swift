@@ -238,6 +238,14 @@ final class LinksUITests: XCTestCase {
     func testLongPressOpenStillMarksItWatched() throws {
         let link = try seed(by: server.friend)
         launch()
+        app.buttons["account"].tap()
+        let browser = scrolledTo(app.buttons["profile.openLinksIn"])
+        browser.tap()
+        app.buttons["Default browser"].tap()
+        app.navigationBars["Profile"].buttons["Done"].tap()
+        app.quit()
+        launch()
+
         let row = waitForRow(link, in: "toWatch")
         // The fast path: straight out to the link (Safari, for these .invalid URLs), marking it watched.
         let me = try server.state(as: server.me).me
@@ -250,6 +258,11 @@ final class LinksUITests: XCTestCase {
         XCTAssert(row.waitForNonExistence(timeout: 10), "still in To Watch")
         app.tabBars.buttons["Seen"].tap()
         XCTAssert(self.row(link, in: "watched").waitForExistence(timeout: 5), "not in Watched")
+
+        app.buttons["account"].tap()
+        scrolledTo(browser).tap()
+        app.buttons["In-app browser"].tap()
+        app.navigationBars["Profile"].buttons["Done"].tap()
     }
 
     func testMarkingWatchedMovesItToWatchedAndTellsTheServer() throws {
@@ -605,8 +618,11 @@ final class LinksUITests: XCTestCase {
         let me = try server.state(as: server.me).me
         app.buttons["linkPage.watch"].tap()
         try server.eventually(timeout: 20, "seen by me") { try server.state(as: server.friend).link(link.id)?.seen[me] }
-        XCTAssert(safari.wait(for: .runningForeground, timeout: safariLaunch), "the link didn't open")
-        app.activate()
+        let close = app.buttons["Close"]
+        XCTAssert(close.waitForExistence(timeout: safariLaunch), "the in-app browser didn't open")
+        XCTAssertEqual(app.state, .runningForeground)
+        // Safari's remote accessibility element supplies a hit point at the edge of its rounded button.
+        close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssert(page(link).waitForExistence(timeout: 10), "not on the link's page")
         XCTAssert(app.buttons["linkPage.markNotWatched"].waitForExistence(timeout: 5), "not shown as watched")
         XCTAssertFalse(app.buttons["linkPage.markWatched"].exists, "still offers Mark as Watched")

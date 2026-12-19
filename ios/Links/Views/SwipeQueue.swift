@@ -109,7 +109,6 @@ struct SwipeQueueView: View {
 
 private struct SwipeQueueCard: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openURL) private var openURL
     let link: SharedLink
     let showComments: () -> Void
     @State private var picks = 0
@@ -119,7 +118,7 @@ private struct SwipeQueueCard: View {
     var body: some View {
         VStack(spacing: 18) {
             Spacer(minLength: 0)
-            Button { model.open(link, with: openURL) } label: {
+            Button { model.open(link) } label: {
                 RichLinkCard(link: link)
                     .shadow(color: .black.opacity(0.12), radius: 14, y: 5)
             }
@@ -129,7 +128,7 @@ private struct SwipeQueueCard: View {
             .accessibilityElement(children: .combine)
             .accessibilityHint(link.platform.openTitle)
             about
-            Button { model.open(link, with: openURL) } label: {
+            Button { model.open(link) } label: {
                 Label(link.platform.openTitle, systemImage: "arrow.up.forward.app")
                     .fontWeight(.semibold)
                     .frame(maxWidth: .infinity)
