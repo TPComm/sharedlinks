@@ -15,6 +15,7 @@
 		13A000000000000000000104 /* LinksMessages.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 13A000000000000000000032 /* LinksMessages.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		1A2B3C4D0000000000000105 /* LinksWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1A2B3C4D0000000000000033 /* LinksWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		1A2B3C4D0000000000000106 /* SharedLinks.icon in Resources */ = {isa = PBXBuildFile; fileRef = 1A2B3C4D0000000000000035 /* SharedLinks.icon */; };
+		1A2B3C4D0000000000000107 /* SharedLinks-Colorful-A.icon in Resources */ = {isa = PBXBuildFile; fileRef = 1A2B3C4D0000000000000037 /* SharedLinks-Colorful-A.icon */; };
 		1A2B3C4D0000000000000201 /* LinksKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1A2B3C4D0000000000000291 /* LinksKit */; };
 		1A2B3C4D0000000000000202 /* LinksNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1A2B3C4D0000000000000231 /* LinksNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -81,6 +82,7 @@
 		1A2B3C4D0000000000000033 /* LinksWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LinksWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		1A2B3C4D0000000000000034 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 		1A2B3C4D0000000000000035 /* SharedLinks.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = SharedLinks.icon; path = ../assets/icon/SharedLinks.icon; sourceTree = "<group>"; };
+		1A2B3C4D0000000000000037 /* SharedLinks-Colorful-A.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = "SharedLinks-Colorful-A.icon"; path = "../assets/icon/SharedLinks-Colorful-A.icon"; sourceTree = "<group>"; };
 		1A2B3C4D0000000000000036 /* LinksUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LinksUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1A2B3C4D0000000000000231 /* LinksNotifications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LinksNotifications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -179,6 +181,7 @@
 			children = (
 				1A2B3C4D0000000000000034 /* Config.xcconfig */,
 				1A2B3C4D0000000000000035 /* SharedLinks.icon */,
+				1A2B3C4D0000000000000037 /* SharedLinks-Colorful-A.icon */,
 				1A2B3C4D0000000000000021 /* Links */,
 				1A2B3C4D0000000000000022 /* LinksShare */,
 				1A2B3C4D0000000000000023 /* LinksWidgets */,
@@ -408,6 +411,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1A2B3C4D0000000000000106 /* SharedLinks.icon in Resources */,
+				1A2B3C4D0000000000000107 /* SharedLinks-Colorful-A.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -583,6 +587,7 @@
 		1A2B3C4D0000000000000083 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "$(LINKS_ALTERNATE_APPICON_NAMES)";
 				ASSETCATALOG_COMPILER_APPICON_NAME = SharedLinks;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Support/Links.entitlements;
@@ -612,6 +617,7 @@
 		1A2B3C4D0000000000000084 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "$(LINKS_ALTERNATE_APPICON_NAMES)";
 				ASSETCATALOG_COMPILER_APPICON_NAME = SharedLinks;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Support/Links.entitlements;

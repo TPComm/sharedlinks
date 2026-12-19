@@ -158,6 +158,14 @@ struct ProfileSheet: View {
                         Text("Default browser").tag(LinkBrowser.defaultBrowser)
                     }
                     .accessibilityIdentifier("profile.openLinksIn")
+                    if UIApplication.shared.supportsAlternateIcons {
+                        NavigationLink {
+                            AppIconView().toolbar { doneButton }
+                        } label: {
+                            Label("App Icon", systemImage: "app")
+                        }
+                        .accessibilityIdentifier("profile.appIcon")
+                    }
                     // iOS asks only once, so this is where people who said no (or only allowed the
                     // badge, before notifications) turn them on.
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
