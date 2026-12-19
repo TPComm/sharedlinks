@@ -15,6 +15,8 @@ LINKS_BUNDLE_ID = com.tpcomm.links
 MARKETING_VERSION = 2.0
 CURRENT_PROJECT_VERSION = 22
 
+LINKS_ALTERNATE_APPICON_NAMES = SharedLinks-Colorful-A
+
 // Where server/ runs: Debug builds (the Simulator, UI tests) use a local server, Release builds
 // (archives for TestFlight and the App Store) the production one.
 // ("//" starts a comment in xcconfig files, hence the $() in the middle.)

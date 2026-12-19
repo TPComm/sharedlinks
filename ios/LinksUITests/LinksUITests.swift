@@ -235,6 +235,20 @@ final class LinksUITests: XCTestCase {
         XCTAssert(row.label.contains("Unseen"), row.label)
     }
 
+    func testAppIconSettingsShowsDefaultAndColorfulIcons() {
+        launch()
+        app.buttons["account"].tap()
+        scrolledTo(app.buttons["profile.appIcon"]).tap()
+
+        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 10))
+        let defaultIcon = app.buttons["appIcon.default"]
+        let colorfulIcon = app.buttons["appIcon.colorful"]
+        XCTAssertTrue(defaultIcon.exists)
+        XCTAssertTrue(defaultIcon.isSelected)
+        XCTAssertTrue(colorfulIcon.exists)
+        XCTAssertFalse(colorfulIcon.isSelected)
+    }
+
     func testLongPressOpenStillMarksItWatched() throws {
         let link = try seed(by: server.friend)
         launch()

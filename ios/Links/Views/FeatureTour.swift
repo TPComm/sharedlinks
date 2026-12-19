@@ -6,6 +6,7 @@ import SwiftUI
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
     case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
+    case appIcon
 
     var id: String { rawValue }
 
@@ -101,6 +102,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .linkBrowser:
             Page(symbol: "safari", title: "Open Links Without Leaving",
                  body: "Links still open in their own apps when available. Otherwise, they open right here. To use your default browser instead, go to Profile → Settings → Open links in.",
+                 action: nil)
+        case .appIcon:
+            Page(symbol: "app", title: "Change Your App Icon",
+                 body: "Go to Profile → Settings → App Icon to try the pink-and-yellow Colorful icon. Choose Default any time to go back to grey and green.",
                  action: nil)
         }
     }

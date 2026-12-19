@@ -28,8 +28,7 @@ The PNGs include the system's rounded icon mask. They are review previews,
 not ready-made PWA maskable assets. Tinted appearances use the renderer's
 default tint, which is controlled by the user/system rather than the brand.
 
-Open either `.icon` package with Icon Composer to edit it. For a future native
-iOS target, add the chosen package to Xcode and select it as the app icon.
+Open either `.icon` package with Icon Composer to edit it.
 To render the main design from the repository root:
 
 ```sh
@@ -46,8 +45,7 @@ previews and refresh their manifest hashes.
 
 ## Integration status
 
-This folder stores the design assets only. The current PWA icons, manifest,
-service worker, and `tools/make_icons.py` are unchanged. A later integration
-should update the generator together with the static icon outputs and check
-the manifest's maskable safe area. App integration and installation on a
-device have not been tested.
+The iOS app uses `SharedLinks.icon` as its primary icon and offers
+`SharedLinks-Colorful-A.icon` as an alternate in Profile → Settings → App Icon.
+When updating an icon, also refresh its preview image set in `ios/Links/Assets.xcassets`
+from the corresponding `default-256.png`.

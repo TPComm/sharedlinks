@@ -26,6 +26,8 @@ to retry, or swipe left to delete a draft. Drafts never send automatically.
 
 Links open in their own apps when available, or in the in-app browser otherwise. To let iOS
 open links as usual, choose **Default browser** under **Profile → Settings → Open links in**.
+In **Profile → Settings → App Icon**, choose the pink-and-yellow **Colorful** icon, or switch
+back to the grey-and-green **Default** icon.
 
 An invite starts a private one-to-one chat with the inviter. Once a friend joins, you can add
 them to an ordinary group or start a new group with them; people who share a group also get
