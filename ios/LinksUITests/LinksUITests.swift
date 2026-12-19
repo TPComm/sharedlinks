@@ -1739,6 +1739,40 @@ final class LinksUITests: XCTestCase {
         XCTAssertEqual(Set(try server.state(as: server.me).groups.map(\.id)), groupsBefore)
     }
 
+    func testNewChatUpdatesItsActionWhenASelectedPersonLeaves() throws {
+        let third = try XCTUnwrap(ProcessInfo.processInfo.environment["LINKS_NO_CHATS_TOKEN"])
+        let server = server!
+        let me = try server.state(as: server.me).me
+        try server.acceptInvite(server.invite(as: server.me), as: third)
+        let direct = try XCTUnwrap(server.state(as: third).groups.first {
+            $0.isDirect == true && $0.members.contains(me)
+        })
+        addTeardownBlock {
+            try? server.leaveChat(direct.id, as: third)
+            try server.leaveChat(direct.id, as: server.me)
+        }
+
+        launch()
+        openChatPicker()
+        app.buttons["New Chat…"].tap()
+        let field = app.textFields["chat.name"]
+        let save = app.buttons["chat.save"]
+        XCTAssert(field.waitForExistence(timeout: 5))
+        app.buttons["chat.person.Friend"].tap()
+        let thirdRow = scrolledTo(app.buttons["chat.person.No Chats"])
+        thirdRow.tap()
+        XCTAssertEqual(save.label, "Start")
+        XCTAssertTrue(field.isEnabled)
+
+        try server.leaveChat(direct.id, as: third)
+        XCTAssert(thirdRow.waitForNonExistence(timeout: 30))
+        XCTAssertEqual(save.label, "Open Chat")
+        XCTAssertFalse(field.isEnabled)
+        save.tap()
+        XCTAssert(field.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["chatPicker"].label, "Friend")
+    }
+
     func testChatSwitcherSearchesOlderChatsByMemberAndSwitchesToThem() throws {
         let me = try server.state(as: server.me)
         let friendID = try server.state(as: server.friend).me
