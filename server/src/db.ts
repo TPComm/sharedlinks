@@ -793,6 +793,12 @@ export function clearRemovedFriend(db: Database, a: string, b: string) {
   db.run("DELETE FROM removed_friends WHERE user_a = ? AND user_b = ?", [userA, userB]);
 }
 
+export function clearPendingRequestsBetween(db: Database, a: string, b: string) {
+  db.run(`DELETE FROM friend_requests
+    WHERE (requester = ?1 AND email = (SELECT email FROM users WHERE id = ?2 AND email_verified = 1) COLLATE NOCASE)
+       OR (requester = ?2 AND email = (SELECT email FROM users WHERE id = ?1 AND email_verified = 1) COLLATE NOCASE)`, [a, b]);
+}
+
 /**
  * Ends the 1-on-1 chat for both sides without touching shared groups or blocks, and records the
  * pair so future shared groups don't silently recreate their direct chat. Returns orphaned link ids.
@@ -818,9 +824,18 @@ export function ensureDirectChatsFor(db: Database, user: string, group?: number)
         WHERE (rf.user_a = ?1 AND rf.user_b = b.user_id)
            OR (rf.user_a = b.user_id AND rf.user_b = ?1)
       )
+      AND NOT EXISTS (
+        SELECT 1 FROM group_members mine
+        JOIN group_members peer ON peer.group_id = mine.group_id AND peer.user_id = b.user_id
+        JOIN groups direct ON direct.id = mine.group_id AND direct.is_direct = 1
+        WHERE mine.user_id = ?1
+      )
     ORDER BY b.user_id`).all(user, group ?? null, `${LEGACY}%`) as { user_id: string }[];
   const at = now();
-  for (const peer of peers) ensureDirectChat(db, user, peer.user_id, at);
+  for (const peer of peers) {
+    ensureDirectChat(db, user, peer.user_id, at);
+    clearPendingRequestsBetween(db, user, peer.user_id);
+  }
 }
 
 export function sharesGroupWithDirectPeer(db: Database, direct: number, user: string): boolean {

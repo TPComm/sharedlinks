@@ -4,7 +4,7 @@ import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Accounts, AuthError, INVITE_TOKEN_RE, MAX_GROUP_MEMBERS, MAX_PHOTO_BYTES, photoType, publicUser, reportPhoto, validatePhoto } from "./accounts.ts";
 import type { Config } from "./config.ts";
-import { defaultGroup, deleteEmptyGroups, deleteLink, ensureDirectChatsFor, LEGACY, now, openDatabase, removeDirectChat, sharesGroupWithDirectPeer, SHARED_SENDER_LINK, UNSEEN_LINK, VISIBLE_LINK as VISIBLE, type CommentRow, type GroupRow, type LinkRow, type UserRow } from "./db.ts";
+import { clearPendingRequestsBetween, defaultGroup, deleteEmptyGroups, deleteLink, ensureDirectChatsFor, LEGACY, now, openDatabase, removeDirectChat, sharesGroupWithDirectPeer, SHARED_SENDER_LINK, UNSEEN_LINK, VISIBLE_LINK as VISIBLE, type CommentRow, type GroupRow, type LinkRow, type UserRow } from "./db.ts";
 import { BadRequest, canonical, clipText, extractUrl } from "./links.ts";
 import { changelogPage, landingPage } from "./landing.ts";
 import { REPORT_REASONS } from "./moderation.ts";
@@ -1146,7 +1146,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         const removed = asUser(me, () => {
           const result = removeDirectChat(db, me, peer);
           if (!result) throw new NotFound("You don't have a 1-on-1 chat with that person.");
-          accounts.clearPendingRequestsBetween(me, peer);
+          clearPendingRequestsBetween(db, me, peer);
           return result;
         });
         for (const link of removed.orphaned) rmSync(join(config.dataDir, "thumbs", String(link)), { force: true });
