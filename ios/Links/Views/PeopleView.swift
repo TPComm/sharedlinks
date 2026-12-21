@@ -188,7 +188,7 @@ struct PeopleList: View {
                 Task { await model.removeFriend(person) }
             }
         } message: { _ in
-            Text("This ends your 1-on-1 chat for both of you. You’ll stay in any shared group chats, and neither of you is blocked.")
+            Text("This ends your 1-on-1 chat and permanently deletes its links and comments for both of you. You’ll stay in any shared group chats, and neither of you is blocked.")
         }
         .failureAlert($failure)
     }
