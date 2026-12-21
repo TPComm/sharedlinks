@@ -602,13 +602,19 @@ struct ChatSheetView: View {
 
     private var canSave: Bool {
         switch sheet {
-        case .start, .addPeople: !selectedMembers.isEmpty
+        case .start: !selectedMembers.isEmpty && !missingDirectChat
+        case .addPeople: !selectedMembers.isEmpty
         case .rename: true
         }
     }
 
     private var selectedMembers: [String] { people.map(\.id).filter(picked.contains) }
-    private var opensDirectChat: Bool { sheet == .start && selectedMembers.count == 1 }
+    private var opensDirectChat: Bool {
+        sheet == .start && selectedMembers.count == 1 && inbox.directChat(with: selectedMembers[0]) != nil
+    }
+    private var missingDirectChat: Bool {
+        sheet == .start && selectedMembers.count == 1 && inbox.directChat(with: selectedMembers[0]) == nil
+    }
 
     var body: some View {
         NavigationStack {
@@ -616,11 +622,13 @@ struct ChatSheetView: View {
                 if case .addPeople = sheet {} else {
                     Section {
                         TextField(namePrompt, text: $name)
-                            .disabled(opensDirectChat)
+                            .disabled(opensDirectChat || missingDirectChat)
                             .accessibilityIdentifier("chat.name")
                     } footer: {
                         Text(opensDirectChat
                              ? "This opens your direct chat. Pick at least two people to start a group."
+                             : missingDirectChat
+                             ? "You don’t have a 1-on-1 chat with this person. Pick at least two people to start a group, or add them as a friend under Profile → People."
                              : "Leave it empty to name the chat after the people in it.")
                     }
                 }
