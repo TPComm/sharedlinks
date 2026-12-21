@@ -640,7 +640,9 @@ final class AppModel {
 
     private func setInbox(_ state: InboxState) {
         guard isSignedIn else { return }
+        let removed = inbox.groups.filter { old in !state.groups.contains { $0.id == old.id } }
         inbox = state
+        for group in removed { ShareSuggestions.forget(group) }
         // Left on another device, or emptied: back to all chats.
         if let chat, state.group(chat) == nil { self.chat = nil }
         InboxSnapshot.save(state)
