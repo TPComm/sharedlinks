@@ -403,6 +403,19 @@ struct APIClientErrorTests {
         await #expect(throws: error) { try await server.client().turnOffChatInviteLink(groupID: 5) }
     }
 
+    @Test(arguments: [404, 503]) func friendRequestActionsDistinguishMissingRequests(_ status: Int) async {
+        let message = "Request unavailable."
+        let server = StubServer(always: .json(#"{"error":"\#(message)"}"#, status: status))
+        let error: APIError = status == 404 ? .friendRequestNotPending(message) : .server(message)
+        await #expect(throws: error) { try await server.client().acceptFriendRequest(7) }
+        await #expect(throws: error) { try await server.client().declineFriendRequest(7) }
+        await #expect(throws: error) { try await server.client().cancelFriendRequest(7) }
+        #expect(server.requests.map(\.method) == ["POST", "POST", "DELETE"])
+        #expect(server.requests.map { $0.url.path() } == [
+            "/api/friend-requests/7/accept", "/api/friend-requests/7/decline", "/api/friend-requests/7",
+        ])
+    }
+
     @Test func unauthorizedMeansSignedOut() async {
         let server = StubServer(always: .json(#"{"error": "Sign in to continue."}"#, status: 401))
         await #expect(throws: APIError.signedOut) { try await server.client().state() }
