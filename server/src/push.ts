@@ -192,6 +192,31 @@ export class Pusher {
       }))));
   }
 
+  /** Someone sent a friend request by email. */
+  async friendRequest(requesterId: string, recipientId: string) {
+    const requester = this.db.query("SELECT name FROM users WHERE id = ?").get(requesterId) as { name: string } | null;
+    if (!requester) return;
+    await this.toPerson(recipientId, "alert", (badge) => this.fit({
+      aps: {
+        alert: { title: requester.name, body: ["sent you a friend request", null, ""] as const },
+        badge, sound: "default", "thread-id": "links-friends",
+      },
+    }));
+  }
+
+  /** Someone accepted a friend request: opens their new 1-on-1 chat on tap. */
+  async friendRequestAccepted(accepterId: string, requesterId: string, groupId: number) {
+    const accepter = this.db.query("SELECT name FROM users WHERE id = ?").get(accepterId) as { name: string } | null;
+    if (!accepter) return;
+    await this.toPerson(requesterId, "alert", (badge) => this.fit({
+      aps: {
+        alert: { title: accepter.name, body: ["accepted your friend request", null, ""] as const },
+        badge, sound: "default", "thread-id": threadId(groupId, 0),
+      },
+      group_id: groupId,
+    }));
+  }
+
   /**
    * Someone watched or reacted to a link: a passive alert (no sound, screen stays off) for its
    * sender, if they want that kind. Both from one person within `activityDelayMs` go out as one

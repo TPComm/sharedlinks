@@ -316,9 +316,9 @@ private struct LinkList: View {
             ContentUnavailableView {
                 Label("No Chats Yet", systemImage: "bubble.left.and.bubble.right")
             } description: {
-                Text("Invite a friend to start sharing links.")
+                Text("Add a friend to start sharing links.")
             } actions: {
-                Button("Invite a Friend") { inviting = true }
+                Button("Add Friend") { inviting = true }
                     .buttonStyle(.borderedProminent)
             }
         } else if model.inbox.links.isEmpty {

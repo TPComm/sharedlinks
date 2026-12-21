@@ -123,6 +123,8 @@ final class AppModel {
     private(set) var pendingInviteIsOpen = false
     /// Invites I sent that nobody has used yet (the People sheet).
     private(set) var invites: [Invite] = []
+    private(set) var incomingFriendRequests: [IncomingFriendRequest] = []
+    private(set) var outgoingFriendRequests: [OutgoingFriendRequest] = []
 
     /// UI tests launch with LINKS_UI_TESTS=1: no tour, tips or notification prompt to get in their way.
     static let isUITesting: Bool = {
@@ -256,6 +258,8 @@ final class AppModel {
         notificationSave = nil
         favoriteSaves = []
         invites = []
+        incomingFriendRequests = []
+        outgoingFriendRequests = []
         paths = [:]
         toast = nil
         chat = nil
@@ -284,6 +288,7 @@ final class AppModel {
                 try? await setNotifications(catchup: .some(catchup))
             }
         }
+        await loadFriendRequests()
     }
 
     private func setNotificationsFromServer(_ settings: NotificationSettings?) {
@@ -408,6 +413,70 @@ final class AppModel {
 
     func loadInvites() async {
         await perform { self.invites = try await self.client.invites() }
+    }
+
+    func loadFriendRequests() async {
+        let session = sessionID
+        guard isSignedIn, let requests = try? await client.friendRequests(), session == sessionID else { return }
+        incomingFriendRequests = requests.incoming
+        outgoingFriendRequests = requests.outgoing
+    }
+
+    /// Throws so the Add Friend sheet can show validation errors where the person is typing.
+    @discardableResult
+    func sendFriendRequest(email: String) async throws -> OutgoingFriendRequest {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let request = try await client.sendFriendRequest(email: trimmed)
+            outgoingFriendRequests.removeAll { $0.id == request.id }
+            outgoingFriendRequests.insert(request, at: 0)
+            return request
+        } catch APIError.signedOut {
+            endSession()
+            throw APIError.signedOut
+        }
+    }
+
+    func acceptFriendRequest(_ request: IncomingFriendRequest) async throws {
+        let session = sessionID
+        do {
+            let result = try await client.acceptFriendRequest(request.id)
+            guard session == sessionID else { return }
+            incomingFriendRequests = result.incoming
+            outgoingFriendRequests = result.outgoing
+            applyLocally { $0.updating(result.group) }
+            toast = "You and \(request.from.name) are now friends"
+            Task { await refresh() }
+        } catch APIError.signedOut {
+            if session == sessionID { endSession() }
+            throw APIError.signedOut
+        }
+    }
+
+    func declineFriendRequest(_ request: IncomingFriendRequest) async throws {
+        let session = sessionID
+        do {
+            let result = try await client.declineFriendRequest(request.id)
+            guard session == sessionID else { return }
+            incomingFriendRequests = result.incoming
+            outgoingFriendRequests = result.outgoing
+        } catch APIError.signedOut {
+            if session == sessionID { endSession() }
+            throw APIError.signedOut
+        }
+    }
+
+    func cancelFriendRequest(_ request: OutgoingFriendRequest) async throws {
+        let session = sessionID
+        do {
+            let result = try await client.cancelFriendRequest(request.id)
+            guard session == sessionID else { return }
+            incomingFriendRequests = result.incoming
+            outgoingFriendRequests = result.outgoing
+        } catch APIError.signedOut {
+            if session == sessionID { endSession() }
+            throw APIError.signedOut
+        }
     }
 
     private func acceptInvite(_ invite: String) async {
@@ -955,7 +1024,7 @@ final class AppModel {
             if inbox.directChat(with: peer) == nil { await refresh() }
             guard session == sessionID else { throw CancellationError() }
             guard let direct = inbox.directChat(with: peer) else {
-                throw APIError.server("Couldn’t find your direct chat. Try again when you’re online.")
+                throw APIError.server("You don’t have a 1-on-1 chat with this person. Add them as a friend first.")
             }
             chat = direct.id
             return
@@ -986,6 +1055,24 @@ final class AppModel {
         let updated = try await chatChange { try await self.client.addMembers(members, to: group.id) }
         let added = members.compactMap { inbox.user($0)?.name }
         toast = "Added \(LinkFormat.names(added)) to \(inbox.title(of: updated))"
+    }
+
+    /// Ends the 1-on-1 direct chat for both sides without blocking or leaving shared groups.
+    func removeFriend(_ person: LinkUser) async {
+        let direct = inbox.directChat(with: person.id)
+        let before = inbox, chatBefore = chat
+        if let direct {
+            if chat == direct.id { chat = nil }
+            applyLocally { $0.leaving(group: direct.id) }
+            ShareSuggestions.forget(direct)
+        }
+        await perform(onFailure: {
+            self.setInbox(before)
+            self.chat = chatBefore
+        }) {
+            try await self.client.removeFriend(person.id)
+            self.toast = "Removed \(person.name)"
+        }
     }
 
     /// Its links leave my lists; the ones I sent stay in the chat for everyone else.

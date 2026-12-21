@@ -362,6 +362,35 @@ public struct APIClient: Sendable {
         return r.invites
     }
 
+    // MARK: Friends & friend requests
+
+    public func friendRequests() async throws -> FriendRequests {
+        try await send("GET", "api/friend-requests")
+    }
+
+    public func sendFriendRequest(email: String) async throws -> OutgoingFriendRequest {
+        let r: FriendRequestEnvelope = try await send("POST", "api/friend-requests", json: ["email": email])
+        return r.request
+    }
+
+    public func acceptFriendRequest(_ id: Int) async throws -> AcceptFriendRequestResult {
+        try await send("POST", "api/friend-requests/\(id)/accept")
+    }
+
+    public func declineFriendRequest(_ id: Int) async throws -> FriendRequests {
+        try await send("POST", "api/friend-requests/\(id)/decline")
+    }
+
+    public func cancelFriendRequest(_ id: Int) async throws -> FriendRequests {
+        try await send("DELETE", "api/friend-requests", component: String(id))
+    }
+
+    /// Ends the 1-on-1 direct chat for both sides without blocking or leaving shared groups.
+    public func removeFriend(_ userID: String) async throws {
+        let (data, response) = try await perform(request("DELETE", "api/friends", component: userID))
+        try check(response, data)
+    }
+
     public func thumbnail(_ link: SharedLink) async throws -> Data {
         guard let path = link.thumb else { throw APIError.server("No thumbnail.") }
         return try await thumbnail(path: path).data
@@ -380,6 +409,7 @@ public struct APIClient: Sendable {
     struct BlockedEnvelope: Decodable { var blocked: [String] }
     struct InviteEnvelope: Decodable { var invite: Invite }
     struct InvitesEnvelope: Decodable { var invites: [Invite] }
+    struct FriendRequestEnvelope: Decodable { var request: OutgoingFriendRequest }
     struct ErrorBody: Decodable { var error: String }
 
     /// `component` is one more path segment, escaped (an id with a "/" in it stays one segment).

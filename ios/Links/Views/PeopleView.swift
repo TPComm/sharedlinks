@@ -2,8 +2,8 @@ import LinksKit
 import PassKit
 import SwiftUI
 
-/// Profile → People: the people I share a chat with, the invites I sent that nobody has used yet, and
-/// Invite a Friend (#5).
+/// Profile → People: the people I share a chat with, incoming and sent friend requests, pending
+/// invites, and Add Friend.
 struct PeopleList: View {
     @Environment(AppModel.self) private var model
     @State private var inviting = false
@@ -12,6 +12,8 @@ struct PeopleList: View {
     @State private var resettingPass = false
     @State private var confirmReset = false
     @State private var passToAdd: WalletSheet?
+    @State private var removingFriend: LinkUser?
+    @State private var actingRequestID: Int?
 
     private struct WalletSheet: Identifiable {
         let id = UUID()
@@ -23,13 +25,13 @@ struct PeopleList: View {
     var body: some View {
         List {
             Section {
-                Button("Invite a Friend", systemImage: "person.badge.plus") { inviting = true }
+                Button("Add Friend", systemImage: "person.badge.plus") { inviting = true }
                     .accessibilityIdentifier("inviteFriend")
                 Button {
                     Task { await addWalletInvitePass() }
                 } label: {
                     HStack {
-                        Label("Add Invite Pass to Wallet", systemImage: "wallet.pass")
+                        Label("Add Friend Pass to Wallet", systemImage: "wallet.pass")
                         if loadingPass {
                             Spacer()
                             ProgressView()
@@ -38,15 +40,45 @@ struct PeopleList: View {
                 }
                 .disabled(loadingPass || resettingPass)
                 .accessibilityIdentifier("walletInvitePass")
-                Button("Reset Invite QR Code", systemImage: "arrow.triangle.2.circlepath") { confirmReset = true }
+                Button("Reset Friend QR Code", systemImage: "arrow.triangle.2.circlepath") { confirmReset = true }
                     .disabled(loadingPass || resettingPass)
                     .accessibilityIdentifier("resetWalletInvitePass")
             } footer: {
                 if model.inbox.otherPeople.isEmpty {
-                    Text("It’s just you here. Invite someone to start sharing.")
+                    Text("It’s just you here. Add a friend to start sharing.")
                 }
             }
-            Section("In Your Chats") {
+            if !model.incomingFriendRequests.isEmpty {
+                Section("Friend Requests") {
+                    ForEach(model.incomingFriendRequests) { request in
+                        HStack(spacing: 12) {
+                            AvatarView(user: request.from, size: 32)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(request.from.name)
+                                Text(request.createdAt, format: .relative(presentation: .named))
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Decline") {
+                                Task { await respond(to: request, accept: false) }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(actingRequestID == request.id)
+                            .accessibilityIdentifier("friendRequest.decline.\(request.id)")
+                            Button("Accept") {
+                                Task { await respond(to: request, accept: true) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(actingRequestID == request.id)
+                            .accessibilityIdentifier("friendRequest.accept.\(request.id)")
+                        }
+                    }
+                }
+            }
+            Section {
                 ForEach(people) { user in
                     HStack(spacing: 12) {
                         AvatarView(user: user, size: 32)
@@ -56,6 +88,46 @@ struct PeopleList: View {
                             Text("You").foregroundStyle(.secondary)
                         }
                     }
+                    .swipeActions {
+                        if user.id != model.me?.id, model.inbox.directChat(with: user.id) != nil {
+                            Button("Remove Friend", role: .destructive) {
+                                removingFriend = user
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("In Your Chats")
+            } footer: {
+                if model.inbox.groups.contains(where: \.isDirect) {
+                    Text("Swipe on a friend to remove them and end your 1-on-1 chat without blocking.")
+                }
+            }
+            if !model.outgoingFriendRequests.isEmpty {
+                Section {
+                    ForEach(model.outgoingFriendRequests) { request in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(request.email)
+                            Text("Sent \(request.createdAt, format: .relative(presentation: .named))")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .swipeActions {
+                            Button("Cancel Request", role: .destructive) {
+                                Task {
+                                    do {
+                                        try await model.cancelFriendRequest(request)
+                                    } catch {
+                                        failure = error.localizedDescription
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Sent Requests")
+                } footer: {
+                    Text("Swipe to cancel a friend request. You’ll see them in your chats once they accept.")
                 }
             }
             if !model.invites.isEmpty {
@@ -88,23 +160,51 @@ struct PeopleList: View {
         }
         .navigationTitle("People")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await model.loadInvites() }
+        .task {
+            await model.loadInvites()
+            await model.loadFriendRequests()
+        }
         .refreshable {
             await model.refresh()
             await model.loadInvites()
+            await model.loadFriendRequests()
         }
         .sheet(isPresented: $inviting) {
             InviteSheet().environment(model)
         }
         .sheet(item: $passToAdd) { $0.sheet }
-        .confirmationDialog("Reset Invite QR Code?", isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("Reset Invite QR Code", role: .destructive) {
+        .confirmationDialog("Reset Friend QR Code?", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("Reset Friend QR Code", role: .destructive) {
                 Task { await resetWalletInvitePass() }
             }
         } message: {
             Text("Old QR codes will stop working. You’ll need to add the updated pass to Apple Wallet.")
         }
+        .confirmationDialog(removingFriend.map { "Remove \($0.name) as a friend?" } ?? "", isPresented: Binding(
+            get: { removingFriend != nil }, set: { if !$0 { removingFriend = nil } }),
+            titleVisibility: .visible, presenting: removingFriend
+        ) { person in
+            Button("Remove Friend", role: .destructive) {
+                Task { await model.removeFriend(person) }
+            }
+        } message: { _ in
+            Text("This ends your 1-on-1 chat for both of you. You’ll stay in any shared group chats, and neither of you is blocked.")
+        }
         .failureAlert($failure)
+    }
+
+    private func respond(to request: IncomingFriendRequest, accept: Bool) async {
+        actingRequestID = request.id
+        defer { actingRequestID = nil }
+        do {
+            if accept {
+                try await model.acceptFriendRequest(request)
+            } else {
+                try await model.declineFriendRequest(request)
+            }
+        } catch {
+            failure = error.localizedDescription
+        }
     }
 
     private func addWalletInvitePass() async {
@@ -118,7 +218,7 @@ struct PeopleList: View {
             let data = try await model.walletInvitePass()
             let pass = try PKPass(data: data)
             guard let sheet = AddPassSheet(pass: pass) else {
-                failure = "The invite pass couldn’t be opened in Apple Wallet."
+                failure = "The friend pass couldn’t be opened in Apple Wallet."
                 return
             }
             passToAdd = WalletSheet(sheet: sheet)
@@ -138,10 +238,14 @@ struct PeopleList: View {
     }
 }
 
-/// Makes an invite link, then hands it to the share sheet (Messages shows the invite page's preview).
+/// Add a friend by email (for existing Links users) or make an invite link to share.
 struct InviteSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var requestEmail = ""
+    @State private var sendingRequest = false
+    @State private var requestSent = false
+    @State private var requestFailure: String?
     @State private var email = ""
     @State private var invite: Invite?
     @State private var creating = false
@@ -170,21 +274,39 @@ struct InviteSheet: View {
                     }
                 } else {
                     Section {
+                        TextField("Friend’s email", text: $requestEmail)
+                            .keyboardType(.emailAddress)
+                            .textContentType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("friendRequest.email")
+                        Button {
+                            Task { await sendRequest() }
+                        } label: {
+                            if sendingRequest { ProgressView() } else { Text("Send Friend Request") }
+                        }
+                        .disabled(sendingRequest || requestEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("friendRequest.send")
+                    } header: {
+                        Text("Already on Links")
+                    } footer: {
+                        if let requestFailure {
+                            Text(requestFailure).foregroundStyle(.red)
+                        } else if requestSent {
+                            Text("Request sent. If they have a Links account with that email, they’ll see it under People.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Send a friend request by email. We won’t reveal whether an account exists.")
+                        }
+                    }
+                    Section {
                         TextField("Their email (optional)", text: $email)
                             .keyboardType(.emailAddress)
                             .textContentType(.emailAddress)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                    } footer: {
-                        Text("If you add an email, ask your friend to open the link and sign in with that address.")
-                    }
-                    Section {
                         LabeledContent("Chat", value: "Just You Two")
                             .accessibilityIdentifier("invite.chat")
-                    } footer: {
-                        Text("Starts a chat with just you two.")
-                    }
-                    Section {
                         Button {
                             Task { await create() }
                         } label: {
@@ -192,20 +314,39 @@ struct InviteSheet: View {
                         }
                         .disabled(creating)
                         .accessibilityIdentifier("createInvite")
+                    } header: {
+                        Text("Share an Invite Link")
                     } footer: {
-                        if let failure { Text(failure).foregroundStyle(.red) }
+                        if let failure {
+                            Text(failure).foregroundStyle(.red)
+                        } else {
+                            Text("Starts a chat with just you two.")
+                        }
                     }
                 }
             }
-            .navigationTitle("Invite a Friend")
+            .navigationTitle("Add Friend")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(invite == nil ? "Cancel" : "Done") { dismiss() }
+                    Button(invite == nil && !requestSent ? "Cancel" : "Done") { dismiss() }
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+    }
+
+    private func sendRequest() async {
+        sendingRequest = true
+        requestFailure = nil
+        requestSent = false
+        defer { sendingRequest = false }
+        do {
+            try await model.sendFriendRequest(email: requestEmail)
+            requestEmail = ""
+            requestSent = true
+        } catch {
+            requestFailure = error.localizedDescription
+        }
     }
 
     private func create() async {

@@ -262,4 +262,22 @@ struct GroupsTests {
         none.groups = []
         #expect(none.shareGroup(fromSuggestion: true, conversationID: "links-inbox") == nil)
     }
+
+    @Test func decodesFriendRequestsAndFindsDirectPeer() throws {
+        let json = #"""
+        {"incoming": [{"id": 7, "from": \#(Fixture.sam), "created_at": 1794525700}],
+         "outgoing": [{"id": 9, "email": "friend@example.com", "created_at": 1794525800}]}
+        """#
+        let requests = try Fixture.decode(FriendRequests.self, json)
+        #expect(requests.incoming.count == 1)
+        #expect(requests.incoming[0].id == 7)
+        #expect(requests.incoming[0].from.id == "user_01SAM")
+        #expect(requests.outgoing.count == 1)
+        #expect(requests.outgoing[0].email == "friend@example.com")
+
+        let direct = LinkGroup(id: 4, isDirect: true, members: ["user_ME", "user_ALEX"])
+        let inbox = state.updating(direct)
+        #expect(inbox.directPeer(of: direct)?.id == "user_ALEX")
+        #expect(inbox.directPeer(of: try #require(inbox.group(2))) == nil)
+    }
 }

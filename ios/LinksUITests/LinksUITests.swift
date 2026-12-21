@@ -221,7 +221,7 @@ final class LinksUITests: XCTestCase {
         XCTAssertFalse(app.buttons["addLink.send"].isEnabled)
         XCTAssertTrue(app.staticTexts["addLink.needsChat"].exists)
         app.buttons["addLink.invite"].tap()
-        XCTAssertTrue(app.navigationBars["Invite a Friend"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Add Friend"].waitForExistence(timeout: 10))
     }
 
     func testFriendsLinkShowsUpInToWatchWithItsNote() throws {
@@ -1142,6 +1142,28 @@ final class LinksUITests: XCTestCase {
         swipe(pending, revealing: app.buttons["Cancel Invite"])
         app.buttons["Cancel Invite"].tap()
         XCTAssert(pending.waitForNonExistence(timeout: 5), "still under Invited")
+        app.buttons["Done"].tap()
+    }
+
+    func testSendingAndCancellingAFriendRequestByEmail() throws {
+        launch()
+        app.buttons["account"].tap()
+        app.buttons["People"].tap()
+        app.buttons["inviteFriend"].tap()
+        XCTAssert(app.navigationBars["Add Friend"].waitForExistence(timeout: 5))
+        let email = "friend-\(shortID())@example.com"
+        let field = app.textFields["friendRequest.email"]
+        XCTAssert(field.waitForExistence(timeout: 5), "no friend request email field")
+        type(email, into: field)
+        app.buttons["friendRequest.send"].tap()
+        XCTAssert(app.staticTexts["Request sent. If they have a Links account with that email, they’ll see it under People."].waitForExistence(timeout: 10))
+        app.buttons["Done"].firstMatch.tap()
+
+        let pending = app.staticTexts[email]
+        XCTAssert(pending.waitForExistence(timeout: 5), "not under Sent Requests")
+        swipe(pending, revealing: app.buttons["Cancel Request"])
+        app.buttons["Cancel Request"].tap()
+        XCTAssert(pending.waitForNonExistence(timeout: 5), "still under Sent Requests")
         app.buttons["Done"].tap()
     }
 
