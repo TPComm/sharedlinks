@@ -4,7 +4,7 @@ import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Accounts, AuthError, INVITE_TOKEN_RE, MAX_GROUP_MEMBERS, MAX_PHOTO_BYTES, photoType, publicUser, reportPhoto, validatePhoto } from "./accounts.ts";
 import type { Config } from "./config.ts";
-import { defaultGroup, deleteEmptyGroups, deleteLink, ensureDirectChatsFor, LEGACY, now, openDatabase, sharesGroupWithDirectPeer, SHARED_SENDER_LINK, UNSEEN_LINK, VISIBLE_LINK as VISIBLE, type CommentRow, type GroupRow, type LinkRow, type UserRow } from "./db.ts";
+import { defaultGroup, deleteEmptyGroups, deleteLink, ensureDirectChatsFor, LEGACY, now, openDatabase, removeDirectChat, sharesGroupWithDirectPeer, SHARED_SENDER_LINK, UNSEEN_LINK, VISIBLE_LINK as VISIBLE, type CommentRow, type GroupRow, type LinkRow, type UserRow } from "./db.ts";
 import { BadRequest, canonical, clipText, extractUrl } from "./links.ts";
 import { changelogPage, landingPage } from "./landing.ts";
 import { REPORT_REASONS } from "./moderation.ts";
@@ -1099,6 +1099,59 @@ export function createApp(config: Config, opts: AppOptions = {}) {
           throw new NotFound("That invite was already used or cancelled.");
         }
         return json({ invites: accounts.pendingInvites(me) });
+      }),
+    },
+
+    // Friend requests by email for existing users. POST always returns the same pending payload
+    // whether or not an account exists, so it cannot be used to probe accounts.
+    "/api/friend-requests": {
+      GET: route((_req, me) => json(accounts.friendRequests(me))),
+      POST: route(async (req, me) => {
+        const { email } = await readJson(req);
+        const { request, notifyUserId } = asUser(me, () => accounts.createFriendRequest(me, email));
+        if (notifyUserId && push.enabled) track(push.friendRequest(me, notifyUserId));
+        return json({ request }, 201);
+      }),
+    },
+    "/api/friend-requests/:id": {
+      DELETE: route<WithId>((req, me) => {
+        if (!/^\d+$/.test(req.params.id) || !accounts.cancelFriendRequest(me, Number(req.params.id))) {
+          throw new NotFound("That friend request is no longer pending.");
+        }
+        return json(accounts.friendRequests(me));
+      }),
+    },
+    "/api/friend-requests/:id/accept": {
+      POST: route<WithId>((req, me) => {
+        if (!/^\d+$/.test(req.params.id)) throw new NotFound("That friend request is no longer pending.");
+        const { groupId, requesterId } = asUser(me, () => accounts.acceptFriendRequest(me, Number(req.params.id)));
+        if (push.enabled) track(push.friendRequestAccepted(me, requesterId, groupId));
+        return json({ group: getGroup(groupId, me), ...accounts.friendRequests(me) });
+      }),
+    },
+    "/api/friend-requests/:id/decline": {
+      POST: route<WithId>((req, me) => {
+        if (!/^\d+$/.test(req.params.id) || !accounts.declineFriendRequest(me, Number(req.params.id))) {
+          throw new NotFound("That friend request is no longer pending.");
+        }
+        return json(accounts.friendRequests(me));
+      }),
+    },
+
+    // Remove Friend: ends the 1-on-1 chat for both sides without blocking or leaving shared groups.
+    "/api/friends/:user_id": {
+      DELETE: route<Request & { params: { user_id: string } }>((req, me) => {
+        const peer = req.params.user_id;
+        if (peer === me) throw new BadRequest("You can't remove yourself.");
+        const removed = asUser(me, () => {
+          const result = removeDirectChat(db, me, peer);
+          if (!result) throw new NotFound("You don't have a 1-on-1 chat with that person.");
+          accounts.clearPendingRequestsBetween(me, peer);
+          return result;
+        });
+        for (const link of removed.orphaned) rmSync(join(config.dataDir, "thumbs", String(link)), { force: true });
+        push.badges([me, peer]);
+        return json({ ok: true, group_id: removed.id });
       }),
     },
     "/api/wallet/invite-pass": {

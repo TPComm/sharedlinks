@@ -622,6 +622,12 @@ public extension InboxState {
         return !groups.contains { !$0.isDirect && $0.members.contains(peer) }
     }
 
+    /// The other person in a 1:1 direct chat, if `group` is one.
+    func directPeer(of group: LinkGroup) -> LinkUser? {
+        guard group.isDirect, let id = group.members.first(where: { $0 != me }) else { return nil }
+        return user(id) ?? LinkUser(id: id, name: name(of: id))
+    }
+
     /// Links in one chat; `nil` is all of them.
     func links(in groupID: Int?) -> [SharedLink] {
         guard let groupID else { return links }
@@ -789,6 +795,58 @@ public struct Invite: Codable, Sendable, Hashable, Identifiable {
         case createdAt = "created_at"
         case expiresAt = "expires_at"
     }
+}
+
+/// A pending friend request addressed to my verified email (GET /api/friend-requests).
+public struct IncomingFriendRequest: Codable, Sendable, Hashable, Identifiable {
+    public let id: Int
+    public var from: LinkUser
+    public var createdAt: Date
+
+    public init(id: Int, from: LinkUser, createdAt: Date = .now) {
+        self.id = id
+        self.from = from
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, from
+        case createdAt = "created_at"
+    }
+}
+
+/// A friend request I sent by email that hasn't been accepted or cancelled (GET /api/friend-requests).
+public struct OutgoingFriendRequest: Codable, Sendable, Hashable, Identifiable {
+    public let id: Int
+    public var email: String
+    public var createdAt: Date
+
+    public init(id: Int, email: String, createdAt: Date = .now) {
+        self.id = id
+        self.email = email
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, email
+        case createdAt = "created_at"
+    }
+}
+
+public struct FriendRequests: Codable, Sendable, Equatable {
+    public var incoming: [IncomingFriendRequest]
+    public var outgoing: [OutgoingFriendRequest]
+
+    public init(incoming: [IncomingFriendRequest] = [], outgoing: [OutgoingFriendRequest] = []) {
+        self.incoming = incoming
+        self.outgoing = outgoing
+    }
+}
+
+public struct AcceptFriendRequestResult: Codable, Sendable {
+    public var group: LinkGroup
+    public var incoming: [IncomingFriendRequest]
+    public var outgoing: [OutgoingFriendRequest]
 }
 
 public struct SignInResult: Codable, Sendable {

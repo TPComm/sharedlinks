@@ -6,7 +6,7 @@ import SwiftUI
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
     case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
-    case appIcon
+    case appIcon, friendRequests
 
     var id: String { rawValue }
 
@@ -106,6 +106,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .appIcon:
             Page(symbol: "app", title: "Change Your App Icon",
                  body: "Go to Profile → Settings → App Icon to try the pink-and-yellow Colorful icon. Choose Default any time to go back to grey and green.",
+                 action: nil)
+        case .friendRequests:
+            Page(symbol: "person.badge.plus", title: "Add & Remove Friends",
+                 body: "Go to Profile → People → Add Friend to request existing users by email or share an invite link. Swipe on a friend or open Chat Info to remove them and end your 1-on-1 chat without blocking.",
                  action: nil)
         }
     }

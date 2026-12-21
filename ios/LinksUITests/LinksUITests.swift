@@ -221,7 +221,7 @@ final class LinksUITests: XCTestCase {
         XCTAssertFalse(app.buttons["addLink.send"].isEnabled)
         XCTAssertTrue(app.staticTexts["addLink.needsChat"].exists)
         app.buttons["addLink.invite"].tap()
-        XCTAssertTrue(app.navigationBars["Invite a Friend"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Add Friend"].waitForExistence(timeout: 10))
     }
 
     func testFriendsLinkShowsUpInToWatchWithItsNote() throws {
@@ -1136,12 +1136,34 @@ final class LinksUITests: XCTestCase {
         let created = try XCTUnwrap(server.pendingInvites(as: server.me).first { !existing.contains($0.id) })
         XCTAssertNil(created.groupID, "an invite from Everyone must not grant access to Everyone")
         XCTAssert(app.staticTexts["Starts a chat with just you two. The link works once, for a week."].waitForExistence(timeout: 5))
-        app.buttons["Done"].firstMatch.tap()
+        app.navigationBars["Add Friend"].buttons["Done"].tap()
         let pending = app.staticTexts["Invite link"]
         XCTAssert(pending.waitForExistence(timeout: 5), "not under Invited")
         swipe(pending, revealing: app.buttons["Cancel Invite"])
         app.buttons["Cancel Invite"].tap()
         XCTAssert(pending.waitForNonExistence(timeout: 5), "still under Invited")
+        app.buttons["Done"].tap()
+    }
+
+    func testSendingAndCancellingAFriendRequestByEmail() throws {
+        launch()
+        app.buttons["account"].tap()
+        app.buttons["People"].tap()
+        app.buttons["inviteFriend"].tap()
+        XCTAssert(app.navigationBars["Add Friend"].waitForExistence(timeout: 5))
+        let email = "friend-\(shortID().lowercased())@example.com"
+        let field = app.textFields["friendRequest.email"]
+        XCTAssert(field.waitForExistence(timeout: 5), "no friend request email field")
+        type(email, into: field)
+        app.buttons["friendRequest.send"].tap()
+        XCTAssert(app.staticTexts["Request sent. If they have a Links account with that email, they’ll see it under People."].waitForExistence(timeout: 10))
+        app.navigationBars["Add Friend"].buttons["Done"].tap()
+
+        let pending = app.staticTexts[email]
+        XCTAssert(pending.waitForExistence(timeout: 5), "not under Sent Requests")
+        swipe(pending, revealing: app.buttons["Cancel Request"])
+        app.buttons["Cancel Request"].tap()
+        XCTAssert(pending.waitForNonExistence(timeout: 5), "still under Sent Requests")
         app.buttons["Done"].tap()
     }
 
@@ -1906,7 +1928,7 @@ final class LinksUITests: XCTestCase {
         let created = try XCTUnwrap(server.pendingInvites(as: server.me).first { !existing.contains($0.id) })
         defer { try? server.cancelInvite(created.id, as: server.me) }
         XCTAssertNil(created.groupID, "an invite from a named group must not grant access to the group")
-        app.buttons["Done"].firstMatch.tap()
+        app.navigationBars["Add Friend"].buttons["Done"].tap()
         app.buttons["Done"].tap()
 
         // Every tab shows the same chat.

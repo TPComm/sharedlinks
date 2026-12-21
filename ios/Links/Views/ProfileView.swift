@@ -105,6 +105,7 @@ struct ProfileSheet: View {
                     } label: {
                         Label("People", systemImage: "person.2")
                     }
+                    .badge(model.incomingFriendRequests.count)
                     .accessibilityIdentifier("people")
                     NavigationLink {
                         BlockedPeopleList().toolbar { doneButton }

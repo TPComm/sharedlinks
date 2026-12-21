@@ -72,6 +72,14 @@ export interface CommentRow {
   has_photo?: boolean;
 }
 
+export interface FriendRequestRow {
+  id: number;
+  requester: string;
+  email: string;
+  created_at: number;
+  declined_at: number | null;
+}
+
 export interface GroupRow {
   id: number;
   /** Empty: the app names it after its members. */
@@ -221,6 +229,7 @@ export function openDatabase(dataDir: string, legacyAllowedEmails: string[] = []
   migrateToV24(db);
   migrateToV25(db);
   migrateToV26(db);
+  migrateToV27(db);
   db.transaction(() => {
     const update = db.query("UPDATE links SET share_token = ? WHERE id = ? AND share_token IS NULL");
     for (const row of db.query("SELECT id FROM links WHERE share_token IS NULL").all() as { id: number }[]) {
@@ -337,6 +346,32 @@ function migrateToV26(db: Database) {
         bytes BLOB NOT NULL
       );
       PRAGMA user_version = 26;
+    `);
+  })();
+}
+
+function migrateToV27(db: Database) {
+  const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
+  if (user_version >= 27) return;
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS friend_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        requester TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        email TEXT NOT NULL COLLATE NOCASE,
+        created_at REAL NOT NULL,
+        declined_at REAL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS friend_requests_requester_email ON friend_requests (requester, email);
+      CREATE INDEX IF NOT EXISTS friend_requests_email ON friend_requests (email);
+      CREATE TABLE IF NOT EXISTS removed_friends (
+        user_a TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        user_b TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at REAL NOT NULL,
+        PRIMARY KEY (user_a, user_b),
+        CHECK (user_a < user_b)
+      );
+      PRAGMA user_version = 27;
     `);
   })();
 }
@@ -749,12 +784,40 @@ export function ensureDirectChat(db: Database, a: string, b: string, at = now())
   return id;
 }
 
-/** A new relationship through group membership also gets a private chat. */
+export function friendPair(a: string, b: string): [string, string] {
+  return a < b ? [a, b] : [b, a];
+}
+
+export function clearRemovedFriend(db: Database, a: string, b: string) {
+  const [userA, userB] = friendPair(a, b);
+  db.run("DELETE FROM removed_friends WHERE user_a = ? AND user_b = ?", [userA, userB]);
+}
+
+/**
+ * Ends the 1-on-1 chat for both sides without touching shared groups or blocks, and records the
+ * pair so future shared groups don't silently recreate their direct chat. Returns orphaned link ids.
+ */
+export function removeDirectChat(db: Database, a: string, b: string, at = now()): { id: number; orphaned: number[] } | null {
+  const id = directChat(db, a, b);
+  if (id === null) return null;
+  const orphaned = (db.query("SELECT id FROM links WHERE group_id = ?").all(id) as { id: number }[]).map((r) => r.id);
+  db.run("DELETE FROM groups WHERE id = ?", [id]);
+  const [userA, userB] = friendPair(a, b);
+  db.run("INSERT OR REPLACE INTO removed_friends (user_a, user_b, created_at) VALUES (?, ?, ?)", [userA, userB, at]);
+  return { id, orphaned };
+}
+
+/** A new relationship through group membership also gets a private chat, unless they unfriended. */
 export function ensureDirectChatsFor(db: Database, user: string, group?: number) {
   const peers = db.query(`SELECT DISTINCT b.user_id FROM group_members a JOIN groups g ON g.id = a.group_id
     JOIN group_members b ON b.group_id = a.group_id AND b.user_id <> a.user_id
     JOIN users u ON u.id = b.user_id AND u.member = 1 AND u.id NOT LIKE ?3
     WHERE a.user_id = ?1 AND g.is_direct = 0 AND (?2 IS NULL OR a.group_id = ?2)
+      AND NOT EXISTS (
+        SELECT 1 FROM removed_friends rf
+        WHERE (rf.user_a = ?1 AND rf.user_b = b.user_id)
+           OR (rf.user_a = b.user_id AND rf.user_b = ?1)
+      )
     ORDER BY b.user_id`).all(user, group ?? null, `${LEGACY}%`) as { user_id: string }[];
   const at = now();
   for (const peer of peers) ensureDirectChat(db, user, peer.user_id, at);

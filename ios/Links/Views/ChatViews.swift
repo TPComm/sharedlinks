@@ -22,6 +22,7 @@ enum ChatSheet: Identifiable, Hashable {
 struct ChatPicker: View {
     @Environment(AppModel.self) private var model
     @State private var leaving: LinkGroup?
+    @State private var removingFriend: LinkUser?
     @State private var showingChats = false
     @State private var infoGroup: LinkGroup?
 
@@ -51,7 +52,11 @@ struct ChatPicker: View {
                             Button("Add People…", systemImage: "person.badge.plus") { model.chatSheet = .addPeople(group) }
                         }
                     }
-                    if inbox.canLeave(group) {
+                    if group.isDirect, let peer = inbox.directPeer(of: group) {
+                        Button("Remove Friend", systemImage: "person.badge.minus", role: .destructive) {
+                            removingFriend = peer
+                        }
+                    } else if inbox.canLeave(group) {
                         Button("Leave Chat", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                             leaving = group
                         }
@@ -93,6 +98,14 @@ struct ChatPicker: View {
             } else {
                 Text("Its links leave your lists. The links you sent stay in the chat for everyone else.")
             }
+        }
+        .confirmationDialog(removingFriend.map { "Remove \($0.name) as a friend?" } ?? "", isPresented: Binding(
+            get: { removingFriend != nil }, set: { if !$0 { removingFriend = nil } }),
+            titleVisibility: .visible, presenting: removingFriend
+        ) { person in
+            Button("Remove Friend", role: .destructive) { Task { await model.removeFriend(person) } }
+        } message: { _ in
+            Text("This ends your 1-on-1 chat and permanently deletes its links and comments for both of you. You’ll stay in any shared group chats, and neither of you is blocked.")
         }
     }
 
@@ -254,6 +267,7 @@ struct ChatInfoView: View {
     let openLink: (SharedLink) -> Void
     @State private var choosingDuration = false
     @State private var sharingInvite: ChatInviteShare?
+    @State private var removingFriend: LinkUser?
     @State private var saving = false
     @State private var failure: String?
 
@@ -306,6 +320,16 @@ struct ChatInfoView: View {
                             Text(model.inbox.name(of: person))
                         }
                     }
+                    if group.isDirect, let peer = model.inbox.directPeer(of: group) {
+                        Section {
+                            Button("Remove Friend", role: .destructive) {
+                                removingFriend = peer
+                            }
+                            .accessibilityIdentifier("chat.removeFriend")
+                        } footer: {
+                            Text("Ends this 1-on-1 chat for both of you. You’ll stay in any shared group chats, and neither of you is blocked.")
+                        }
+                    }
                 } else {
                     Text("You’re no longer in this chat.")
                 }
@@ -315,6 +339,14 @@ struct ChatInfoView: View {
         .navigationTitle("Chat Info")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $sharingInvite) { ChatInviteShareSheet(invite: $0) }
+        .confirmationDialog(removingFriend.map { "Remove \($0.name) as a friend?" } ?? "", isPresented: Binding(
+            get: { removingFriend != nil }, set: { if !$0 { removingFriend = nil } }),
+            titleVisibility: .visible, presenting: removingFriend
+        ) { person in
+            Button("Remove Friend", role: .destructive) { Task { await model.removeFriend(person) } }
+        } message: { _ in
+            Text("This ends your 1-on-1 chat and permanently deletes its links and comments for both of you. You’ll stay in any shared group chats, and neither of you is blocked.")
+        }
         .failureAlert($failure)
     }
 
@@ -570,13 +602,19 @@ struct ChatSheetView: View {
 
     private var canSave: Bool {
         switch sheet {
-        case .start, .addPeople: !selectedMembers.isEmpty
+        case .start: !selectedMembers.isEmpty && !missingDirectChat
+        case .addPeople: !selectedMembers.isEmpty
         case .rename: true
         }
     }
 
     private var selectedMembers: [String] { people.map(\.id).filter(picked.contains) }
-    private var opensDirectChat: Bool { sheet == .start && selectedMembers.count == 1 }
+    private var opensDirectChat: Bool {
+        sheet == .start && selectedMembers.count == 1 && inbox.directChat(with: selectedMembers[0]) != nil
+    }
+    private var missingDirectChat: Bool {
+        sheet == .start && selectedMembers.count == 1 && inbox.directChat(with: selectedMembers[0]) == nil
+    }
 
     var body: some View {
         NavigationStack {
@@ -584,11 +622,13 @@ struct ChatSheetView: View {
                 if case .addPeople = sheet {} else {
                     Section {
                         TextField(namePrompt, text: $name)
-                            .disabled(opensDirectChat)
+                            .disabled(opensDirectChat || missingDirectChat)
                             .accessibilityIdentifier("chat.name")
                     } footer: {
                         Text(opensDirectChat
                              ? "This opens your direct chat. Pick at least two people to start a group."
+                             : missingDirectChat
+                             ? "You don’t have a 1-on-1 chat with this person. Pick at least two people to start a group, or add them as a friend under Profile → People."
                              : "Leave it empty to name the chat after the people in it.")
                     }
                 }

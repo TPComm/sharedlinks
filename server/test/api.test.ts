@@ -766,7 +766,7 @@ describe("links", () => {
     const db = new Database(join(dataDir, "links.db"), { readonly: true });
     const { sql } = db.query("SELECT sql FROM sqlite_master WHERE name = 'links'").get() as { sql: string };
     expect(sql).toContain("AUTOINCREMENT");
-    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(26);
+    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(27);
     db.close();
     const { data } = await call("/api/state", { token });
     expect(data.links.map((l: any) => l.url)).toContain("https://de.wikipedia.org/wiki/M%C3%BCnchen");
@@ -2684,5 +2684,140 @@ describe("comment threads", () => {
     db.close();
     const next = await send();
     expect((await post(next.id, bo)).data.comment.id).toBeGreaterThan(first.id);
+  });
+});
+
+describe("friend requests and removing friends", () => {
+  const freshMember = (email: string, name: string, verified = 1) => {
+    const t = mint(email, name);
+    const db = openDatabase(dataDir);
+    const row = db.query("SELECT id FROM users WHERE email = ? COLLATE NOCASE").get(email) as { id: string };
+    db.run("UPDATE users SET email_verified = ? WHERE id = ?", [verified, row.id]);
+    // Put them on their own without any shared chats so friend-request tests start clean.
+    db.run("DELETE FROM group_members WHERE user_id = ?", [row.id]);
+    db.close();
+    return { token: t, id: row.id };
+  };
+
+  test("email friend requests do not probe accounts, support accept/decline/cancel, and respect blocks", async () => {
+    const alice = freshMember("fr-alice@test.com", "Alice");
+    const bob = freshMember("fr-bob@test.com", "Bob");
+    const unverified = freshMember("fr-unverified@test.com", "Unverified", 0);
+
+    // Invalid email and self-request are rejected.
+    expect((await call("/api/friend-requests", { token: alice.token, body: { email: "not-an-email" } })).status).toBe(400);
+    expect((await call("/api/friend-requests", { token: alice.token, body: { email: "FR-ALICE@test.com" } })).status).toBe(400);
+
+    // Existing verified user, unverified user, and nonexistent address all return the exact same shape.
+    const toBob = await call("/api/friend-requests", { token: alice.token, body: { email: "FR-BOB@test.com" } });
+    const toNobody = await call("/api/friend-requests", { token: alice.token, body: { email: "fr-nobody@test.com" } });
+    const toUnverified = await call("/api/friend-requests", { token: alice.token, body: { email: "fr-unverified@test.com" } });
+    expect(toBob.status).toBe(201);
+    expect(toNobody.status).toBe(201);
+    expect(toUnverified.status).toBe(201);
+    expect(Object.keys(toBob.data.request).sort()).toEqual(["created_at", "email", "id"]);
+    expect(Object.keys(toNobody.data.request).sort()).toEqual(["created_at", "email", "id"]);
+    expect(toBob.data.request.email).toBe("fr-bob@test.com");
+
+    // Duplicate outgoing request is idempotent.
+    const dup = await call("/api/friend-requests", { token: alice.token, body: { email: "fr-bob@test.com" } });
+    expect(dup.status).toBe(201);
+    expect(dup.data.request.id).toBe(toBob.data.request.id);
+
+    // Unverified user does not see incoming requests.
+    expect((await call("/api/friend-requests", { token: unverified.token })).data.incoming).toEqual([]);
+
+    // Bob sees Alice's incoming request with public profile only (no email).
+    const bobList = (await call("/api/friend-requests", { token: bob.token })).data;
+    expect(bobList.incoming).toHaveLength(1);
+    expect(bobList.incoming[0]).toMatchObject({ id: toBob.data.request.id, from: { id: alice.id, name: "Alice" } });
+    expect(bobList.incoming[0].from).not.toHaveProperty("email");
+
+    // Alice can cancel her request to nobody.
+    const cancelled = await call(`/api/friend-requests/${toNobody.data.request.id}`, { method: "DELETE", token: alice.token });
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.data.outgoing.map((r: any) => r.email)).not.toContain("fr-nobody@test.com");
+
+    // Bob declines Alice's request: disappears from Bob's incoming list, but Alice's outgoing list doesn't leak the decline.
+    const declined = await call(`/api/friend-requests/${toBob.data.request.id}/decline`, { method: "POST", token: bob.token });
+    expect(declined.status).toBe(200);
+    expect(declined.data.incoming).toEqual([]);
+    const aliceAfterDecline = (await call("/api/friend-requests", { token: alice.token })).data;
+    expect(aliceAfterDecline.outgoing.map((r: any) => r.email)).toContain("fr-bob@test.com");
+
+    // Alice cancels and resends, and Bob accepts -> 1-on-1 direct chat created for both sides.
+    await call(`/api/friend-requests/${toBob.data.request.id}`, { method: "DELETE", token: alice.token });
+    const resent = await call("/api/friend-requests", { token: alice.token, body: { email: "fr-bob@test.com" } });
+    const accepted = await call(`/api/friend-requests/${resent.data.request.id}/accept`, { method: "POST", token: bob.token });
+    expect(accepted.status).toBe(200);
+    expect(accepted.data.group).toMatchObject({ direct: true });
+    expect(accepted.data.group.members.sort()).toEqual([alice.id, bob.id].sort());
+    expect((await call("/api/friend-requests", { token: alice.token })).data.outgoing.map((r: any) => r.email)).not.toContain("fr-bob@test.com");
+    expect((await call("/api/state", { token: alice.token })).data.groups.some((g: any) => g.id === accepted.data.group.id && g.direct)).toBe(true);
+    expect((await call("/api/state", { token: bob.token })).data.groups.some((g: any) => g.id === accepted.data.group.id && g.direct)).toBe(true);
+
+    // Blocking hides incoming friend requests without changing what the requester sees.
+    const carol = freshMember("fr-carol@test.com", "Carol");
+    const db = openDatabase(dataDir);
+    db.run("INSERT INTO blocks (blocker, blocked, created_at) VALUES (?, ?, 0)", [bob.id, carol.id]);
+    db.close();
+    const blockedReq = await call("/api/friend-requests", { token: carol.token, body: { email: "fr-bob@test.com" } });
+    expect(blockedReq.status).toBe(201);
+    expect((await call("/api/friend-requests", { token: bob.token })).data.incoming).toEqual([]);
+  });
+
+  test("removing a friend ends the 1-on-1 chat for both sides without blocking or leaving shared groups", async () => {
+    const alice = freshMember("unfriend-alice@test.com", "Alice");
+    const bob = freshMember("unfriend-bob@test.com", "Bob");
+    const carol = freshMember("unfriend-carol@test.com", "Carol");
+
+    // Connect Alice & Bob via friend request.
+    const req = (await call("/api/friend-requests", { token: alice.token, body: { email: "unfriend-bob@test.com" } })).data.request;
+    const direct = (await call(`/api/friend-requests/${req.id}/accept`, { method: "POST", token: bob.token })).data.group;
+    // Also connect Alice & Carol so they can create a shared group with Alice, Bob, and Carol.
+    const req2 = (await call("/api/friend-requests", { token: alice.token, body: { email: "unfriend-carol@test.com" } })).data.request;
+    await call(`/api/friend-requests/${req2.id}/accept`, { method: "POST", token: carol.token });
+
+    const shared = (await call("/api/groups", { token: alice.token, body: { name: "Film club", members: [bob.id, carol.id] } })).data.group;
+    const directLink = (await call("/api/links", { token: alice.token, body: { url: `${origin}/plain?unfriend=direct`, group_id: direct.id } })).data.link;
+    const groupLink = (await call("/api/links", { token: bob.token, body: { url: `${origin}/plain?unfriend=group`, group_id: shared.id } })).data.link;
+
+    // Self-remove is refused.
+    expect((await call(`/api/friends/${alice.id}`, { method: "DELETE", token: alice.token })).status).toBe(400);
+
+    // Alice removes Bob as a friend.
+    const removed = await call(`/api/friends/${bob.id}`, { method: "DELETE", token: alice.token });
+    expect(removed.status).toBe(200);
+    expect(removed.data).toEqual({ ok: true, group_id: direct.id });
+
+    // Removing again returns 404.
+    expect((await call(`/api/friends/${bob.id}`, { method: "DELETE", token: alice.token })).status).toBe(404);
+
+    // Both sides lose the 1-on-1 chat and its links, neither is blocked, and both remain in Film club!
+    const aliceState = (await call("/api/state", { token: alice.token })).data;
+    const bobState = (await call("/api/state", { token: bob.token })).data;
+    expect(aliceState.groups.some((g: any) => g.id === direct.id)).toBe(false);
+    expect(bobState.groups.some((g: any) => g.id === direct.id)).toBe(false);
+    expect(aliceState.links.some((l: any) => l.id === directLink.id)).toBe(false);
+    expect(bobState.links.some((l: any) => l.id === directLink.id)).toBe(false);
+    expect(aliceState.blocked).toEqual([]);
+    expect(bobState.blocked).toEqual([]);
+    expect(aliceState.groups.some((g: any) => g.id === shared.id)).toBe(true);
+    expect(bobState.groups.some((g: any) => g.id === shared.id)).toBe(true);
+    expect(aliceState.links.some((l: any) => l.id === groupLink.id)).toBe(true);
+
+    // Joining another shared group chat later does NOT silently recreate their 1-on-1 chat.
+    const secondShared = (await call("/api/groups", { token: carol.token, body: { name: "Weekend", members: [alice.id, bob.id] } })).data.group;
+    expect(secondShared.members).toContain(alice.id);
+    expect(secondShared.members).toContain(bob.id);
+    const aliceAfterSecondGroup = (await call("/api/state", { token: alice.token })).data;
+    expect(aliceAfterSecondGroup.groups.some((g: any) => g.direct && g.members.includes(bob.id))).toBe(false);
+
+    // Explicitly re-adding via friend request starts a fresh 1-on-1 chat!
+    const reReq = (await call("/api/friend-requests", { token: bob.token, body: { email: "unfriend-alice@test.com" } })).data.request;
+    const reAccepted = await call(`/api/friend-requests/${reReq.id}/accept`, { method: "POST", token: alice.token });
+    expect(reAccepted.status).toBe(200);
+    expect(reAccepted.data.group.direct).toBe(true);
+    expect(reAccepted.data.group.id).not.toBe(direct.id);
   });
 });
