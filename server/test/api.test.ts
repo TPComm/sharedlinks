@@ -2766,6 +2766,36 @@ describe("friend requests and removing friends", () => {
     expect((await call("/api/friend-requests", { token: bob.token })).data.incoming).toEqual([]);
   });
 
+  test("connecting through a shared group clears pending friend requests in both directions", async () => {
+    const host = freshMember("fr-group-host@test.com", "Host");
+    const alice = freshMember("fr-group-alice@test.com", "Alice");
+    const bob = freshMember("fr-group-bob@test.com", "Bob");
+
+    for (const [email, peer] of [["fr-group-alice@test.com", alice], ["fr-group-bob@test.com", bob]] as const) {
+      const request = await call("/api/friend-requests", { token: host.token, body: { email } });
+      expect(request.status).toBe(201);
+      expect((await call(`/api/friend-requests/${request.data.request.id}/accept`, {
+        method: "POST", token: peer.token,
+      })).status).toBe(200);
+    }
+    const toBob = await call("/api/friend-requests", { token: alice.token, body: { email: "FR-GROUP-BOB@test.com" } });
+    const toAlice = await call("/api/friend-requests", { token: bob.token, body: { email: "fr-group-alice@test.com" } });
+    const unrelated = await call("/api/friend-requests", { token: alice.token, body: { email: "fr-group-nobody@test.com" } });
+    expect(toBob.status).toBe(201);
+    expect(toAlice.status).toBe(201);
+    expect(unrelated.status).toBe(201);
+    expect((await call("/api/friend-requests", { token: bob.token })).data.incoming.map((r: any) => r.id)).toEqual([toBob.data.request.id]);
+    expect((await call("/api/friend-requests", { token: alice.token })).data.incoming.map((r: any) => r.id)).toEqual([toAlice.data.request.id]);
+
+    const shared = await call("/api/groups", { token: host.token, body: { name: "Movie club", members: [alice.id, bob.id] } });
+    expect(shared.status).toBe(201);
+    expect((await call("/api/state", { token: alice.token })).data.groups.some((g: any) => g.direct && g.members.includes(bob.id))).toBe(true);
+    expect((await call("/api/friend-requests", { token: bob.token })).data).toEqual({ incoming: [], outgoing: [] });
+    expect((await call("/api/friend-requests", { token: alice.token })).data).toEqual({
+      incoming: [], outgoing: [unrelated.data.request],
+    });
+  });
+
   test("removing a friend ends the 1-on-1 chat for both sides without blocking or leaving shared groups", async () => {
     const alice = freshMember("unfriend-alice@test.com", "Alice");
     const bob = freshMember("unfriend-bob@test.com", "Bob");

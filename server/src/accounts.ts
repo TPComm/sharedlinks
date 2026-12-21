@@ -4,7 +4,7 @@ import { copyFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { localClock } from "./catchup.ts";
-import { clearRemovedFriend, defaultGroup, deleteEmptyGroups, directChat, ensureDirectChat, ensureDirectChatsFor, LEGACY, now, type FriendRequestRow, type InviteRow, type UserRow } from "./db.ts";
+import { clearPendingRequestsBetween, clearRemovedFriend, defaultGroup, deleteEmptyGroups, directChat, ensureDirectChat, ensureDirectChatsFor, LEGACY, now, type FriendRequestRow, type InviteRow, type UserRow } from "./db.ts";
 import { BadRequest, clip } from "./links.ts";
 import { screener } from "./moderation.ts";
 import { imageSize } from "./previews.ts";
@@ -238,16 +238,8 @@ export class Accounts {
   private connectDirect(a: string, b: string): number {
     clearRemovedFriend(this.db, a, b);
     const groupId = ensureDirectChat(this.db, a, b);
-    this.clearPendingRequestsBetween(a, b);
+    clearPendingRequestsBetween(this.db, a, b);
     return groupId;
-  }
-
-  clearPendingRequestsBetween(a: string, b: string) {
-    const emails = this.db.query("SELECT id, email FROM users WHERE id IN (?, ?) AND email IS NOT NULL AND email_verified = 1")
-      .all(a, b) as { id: string; email: string }[];
-    const emailOf = new Map(emails.map((u) => [u.id, u.email]));
-    if (emailOf.has(b)) this.db.run("DELETE FROM friend_requests WHERE requester = ? AND email = ? COLLATE NOCASE", [a, emailOf.get(b)!]);
-    if (emailOf.has(a)) this.db.run("DELETE FROM friend_requests WHERE requester = ? AND email = ? COLLATE NOCASE", [b, emailOf.get(a)!]);
   }
 
   /**
