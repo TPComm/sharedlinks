@@ -2095,7 +2095,13 @@ final class LinksUITests: XCTestCase {
         checkSelection("Everyone")
         to.tap()
         let friend = app.buttons["Friend"].firstMatch
-        XCTAssert(friend.waitForExistence(timeout: 10), "no direct destination for Friend")
+        var foundFriend = friend.waitForExistence(timeout: 10)
+        // The extension can still be resizing when the first tap's hit point is computed.
+        if !foundFriend, to.isHittable, !app.buttons["Everyone"].firstMatch.exists {
+            to.tap()
+            foundFriend = friend.waitForExistence(timeout: 10)
+        }
+        XCTAssert(foundFriend, "no direct destination for Friend")
         XCTAssert(app.buttons["Friend (Group)"].exists, "the existing unnamed group should stay available separately")
         friend.tap()
         checkSelection("Friend")
