@@ -1,5 +1,59 @@
 export const changelog: { date: string; changes: { title: string; detail: string }[] }[] = [
   {
+    date: "2026-12-21",
+    changes: [
+      { title: "Add and remove friends", detail: "In Profile → People → Add Friend, send a friend request to someone who already uses Links by entering their email. When they accept, you’ll get a one-to-one chat. You can also remove a friend without blocking them." },
+    ],
+  },
+  {
+    date: "2026-12-19",
+    changes: [
+      { title: "Pick an app icon", detail: "Go to Profile → Settings → App Icon to choose the pink-and-yellow Colorful icon or switch back to the grey-and-green Default." },
+    ],
+  },
+  {
+    date: "2026-12-18",
+    changes: [
+      { title: "Search by sender and date", detail: "Use Any Sender and Any Time in Search to narrow your results, even without typing a search term." },
+      { title: "Send a link to another chat", detail: "Long-press a link or open More on its page, then choose Send to Chat. Pick another chat and add a new note if you like." },
+      { title: "Open the link you already sent", detail: "If a link is already in the chat, open the existing link from the notice instead of searching for it." },
+      { title: "Find chats faster", detail: "The chat menu shows recent chats. Tap Chats… to search for a person or group. Starting a one-to-one chat takes you to the existing chat if you already have one." },
+      { title: "Browse without leaving Links", detail: "Links still open in their own apps when available. Otherwise, they open inside Links. To use your usual browser instead, go to Profile → Settings → Open links in." },
+    ],
+  },
+  {
+    date: "2026-12-17",
+    changes: [
+      { title: "Photos in comments", detail: "Add a photo to a link’s comment thread, with or without a caption. Only people in the chat can see it." },
+      { title: "Drafts for failed shares", detail: "If a link doesn’t send, Links saves its URL, note and chat on your device. Go to Profile → Drafts to retry or delete it." },
+    ],
+  },
+  {
+    date: "2026-12-15",
+    changes: [
+      { title: "Sort and filter your Queue", detail: "Tap Sort & Filter to see newest or oldest links first, or focus on links from one app or site." },
+    ],
+  },
+  {
+    date: "2026-12-11",
+    changes: [
+      { title: "Invite friends with Apple Wallet", detail: "In Profile → People, add a reusable pass to Apple Wallet. Friends can scan its QR code to join Links and start a private chat with you." },
+      { title: "Profile photos in sharing suggestions", detail: "See friends’ profile photos in iPhone share sheet suggestions so it’s easier to pick the right chat." },
+    ],
+  },
+  {
+    date: "2026-12-01",
+    changes: [
+      { title: "Sign up without an invite", detail: "Anyone can create a Links account in the app. You can add friends and start sharing once you’re signed in." },
+    ],
+  },
+  {
+    date: "2026-11-28",
+    changes: [
+      { title: "Let a friend know you’re caught up", detail: "Mark the last unseen link from a friend as seen and Links sends one catch-up alert across your chats. Reactions still get their own alerts." },
+    ],
+  },
+  {
     date: "2026-11-26",
     changes: [
       { title: "Activity feed", detail: "Tap the bell in your inbox to see comments, reactions and who’s seen your links, all in one place." },
