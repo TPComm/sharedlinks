@@ -3,12 +3,13 @@ import Foundation
 public enum APIError: LocalizedError, Sendable, Equatable {
     case signedOut
     case server(String)
+    case friendRequestNotPending(String)
     case offline
 
     public var errorDescription: String? {
         switch self {
         case .signedOut: "Sign in to Links to continue."
-        case .server(let message): message
+        case .server(let message), .friendRequestNotPending(let message): message
         case .offline: "Can't reach Links right now."
         }
     }
@@ -374,15 +375,25 @@ public struct APIClient: Sendable {
     }
 
     public func acceptFriendRequest(_ id: Int) async throws -> AcceptFriendRequestResult {
-        try await send("POST", "api/friend-requests/\(id)/accept")
+        try await sendFriendRequestAction("POST", id, action: "accept")
     }
 
     public func declineFriendRequest(_ id: Int) async throws -> FriendRequests {
-        try await send("POST", "api/friend-requests/\(id)/decline")
+        try await sendFriendRequestAction("POST", id, action: "decline")
     }
 
     public func cancelFriendRequest(_ id: Int) async throws -> FriendRequests {
-        try await send("DELETE", "api/friend-requests", component: String(id))
+        try await sendFriendRequestAction("DELETE", id)
+    }
+
+    private func sendFriendRequestAction<T: Decodable>(_ method: String, _ id: Int, action: String? = nil) async throws -> T {
+        let (data, response) = try await perform(request(method, "api/friend-requests/\(id)", component: action))
+        if (response as? HTTPURLResponse)?.statusCode == 404 {
+            let message = (try? Self.decoder.decode(ErrorBody.self, from: data))?.error
+            throw APIError.friendRequestNotPending(message ?? "Something went wrong (404).")
+        }
+        try check(response, data)
+        return try Self.decoder.decode(T.self, from: data)
     }
 
     /// Ends the 1-on-1 direct chat for both sides without blocking or leaving shared groups.

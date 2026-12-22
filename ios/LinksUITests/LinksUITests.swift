@@ -1167,6 +1167,29 @@ final class LinksUITests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
+    func testCancellingAFriendRequestThatsAlreadyGoneSaysSoAndDropsIt() throws {
+        let email = "gone-\(shortID().lowercased())@example.com"
+        let id = try server.sendFriendRequest(email: email, as: server.me)
+        launch()
+        app.buttons["account"].tap()
+        app.buttons["People"].tap()
+        let pending = app.staticTexts[email]
+        XCTAssert(pending.waitForExistence(timeout: 5), "not under Sent Requests")
+        try server.cancelFriendRequest(id, as: server.spare)
+        XCTAssert(pending.exists, "request disappeared before tapping Cancel")
+        swipe(pending, revealing: app.buttons["Cancel Request"])
+        app.buttons["Cancel Request"].tap()
+
+        let alert = app.alerts["Couldn't Do That"]
+        XCTAssert(alert.waitForExistence(timeout: 10), "no alert")
+        XCTAssert(alert.staticTexts["That friend request is no longer pending."].exists)
+        alert.buttons["OK"].tap()
+        XCTAssert(alert.waitForNonExistence(timeout: 5))
+        XCTAssert(app.buttons["inviteFriend"].exists, "People closed")
+        XCTAssert(pending.waitForNonExistence(timeout: 5), "still under Sent Requests")
+        app.buttons["Done"].tap()
+    }
+
     func testCancellingAnInviteThatsAlreadyGoneSaysSoAndDropsIt() throws {
         let id = try server.invite(email: "gone@example.com", as: server.me)
         launch()

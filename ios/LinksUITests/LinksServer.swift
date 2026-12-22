@@ -262,6 +262,19 @@ struct LinksServer: Sendable {
         _ = try send("DELETE", "api/invites/\(id)", as: token)
     }
 
+    func sendFriendRequest(email: String, as token: String) throws -> Int {
+        struct Made: Decodable {
+            struct Request: Decodable { let id: Int }
+            let request: Request
+        }
+        let data = try send("POST", "api/friend-requests", json: ["email": email], as: token)
+        return try JSONDecoder().decode(Made.self, from: data).request.id
+    }
+
+    func cancelFriendRequest(_ id: Int, as token: String) throws {
+        _ = try send("DELETE", "api/friend-requests/\(id)", as: token)
+    }
+
     struct PendingInvite: Decodable {
         let id: Int
         let groupID: Int?

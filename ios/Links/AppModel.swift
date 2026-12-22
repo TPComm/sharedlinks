@@ -447,9 +447,9 @@ final class AppModel {
             applyLocally { $0.updating(result.group) }
             toast = "You and \(request.from.name) are now friends"
             Task { await refresh() }
-        } catch APIError.signedOut {
-            if session == sessionID { endSession() }
-            throw APIError.signedOut
+        } catch {
+            await handleFriendRequestActionError(error, session: session)
+            throw error
         }
     }
 
@@ -460,9 +460,9 @@ final class AppModel {
             guard session == sessionID else { return }
             incomingFriendRequests = result.incoming
             outgoingFriendRequests = result.outgoing
-        } catch APIError.signedOut {
-            if session == sessionID { endSession() }
-            throw APIError.signedOut
+        } catch {
+            await handleFriendRequestActionError(error, session: session)
+            throw error
         }
     }
 
@@ -473,9 +473,21 @@ final class AppModel {
             guard session == sessionID else { return }
             incomingFriendRequests = result.incoming
             outgoingFriendRequests = result.outgoing
-        } catch APIError.signedOut {
-            if session == sessionID { endSession() }
-            throw APIError.signedOut
+        } catch {
+            await handleFriendRequestActionError(error, session: session)
+            throw error
+        }
+    }
+
+    private func handleFriendRequestActionError(_ error: any Error, session: UUID) async {
+        guard session == sessionID, let error = error as? APIError else { return }
+        switch error {
+        case .signedOut:
+            endSession()
+        case .friendRequestNotPending:
+            await loadFriendRequests()
+        default:
+            break
         }
     }
 
