@@ -460,6 +460,7 @@ describe("browser landing page", () => {
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(res.data).toContain("Good finds.");
     expect(res.data).toContain("New here? Create an account in the app.");
+    expect(res.data).toContain("No invite needed.");
     expect(res.data).toContain('href="sharedlinks://inbox"');
     expect(res.data).toContain('href="/privacy"');
     expect(res.data).toContain('href="/support"');
@@ -477,6 +478,9 @@ describe("browser landing page", () => {
     expect(home.data).toContain('src="/share-sheet.webp"');
     expect(home.data).toContain('src="/queue-widget.webp"');
     expect(home.data).toContain('src="/link-reactions.webp"');
+    expect(home.data).toContain("Add friends by email");
+    expect(home.data).toContain("filter by app or site");
+    expect(home.data).toContain("leave a comment with a photo");
     const href = home.data.match(/href="(\/changelog)"/)?.[1];
     expect(href).toBe("/changelog");
 
@@ -487,6 +491,9 @@ describe("browser landing page", () => {
     expect(page.data).toContain('href="/" aria-label="Links home"');
     expect(page.data).toContain('href="/changelog" aria-current="page"');
     expect(page.data).toContain("Daily Catch-Up");
+    expect(page.data).toContain('<h2><time datetime="2026-12-21">December 21, 2026</time></h2>');
+    expect(page.data).toContain("<strong>Add and remove friends:</strong>");
+    expect(page.data).toContain("<strong>Invite friends with Apple Wallet:</strong>");
     const dates = [...page.data.matchAll(/<time datetime="(\d{4}-\d{2}-\d{2})"/g)].map((match) => match[1]);
     expect(dates.length).toBeGreaterThan(1);
     expect(dates).toEqual([...dates].sort().reverse());

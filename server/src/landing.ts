@@ -117,7 +117,7 @@ ${banner}`,
         <h1 id="headline">Good finds.<br>Better <em>together.</em></h1>
         <p class="intro">The recipe. That video. The article you’d love.<br>A little shared inbox for the links you send each other, ready when you are.</p>
         <div class="actions"><a class="button" href="${escapeHtml(appUrl)}">Open in Links ${arrow}</a>${store}</div>
-        <p class="availability">Made for iPhone. Already have the app? Open it above.<br>New here? Create an account in the app.</p>
+        <p class="availability">Made for iPhone. Already have the app? Open it above.<br>New here? Create an account in the app. No invite needed.</p>
       </div>
       <figure class="preview">
         <div class="iphone">
@@ -133,15 +133,15 @@ ${banner}`,
       <div class="features steps">
         <div>
           <img src="/share-sheet.webp" width="540" height="270" loading="lazy" alt="Links beside Messages and Mail in the iPhone share sheet">
-          <span class="number" aria-hidden="true">01 /</span><h3>Find it. Share it.</h3><p>See something they’d love? Send it to Links from your iPhone’s share sheet, with a little note if you like.</p>
+          <span class="number" aria-hidden="true">01 /</span><h3>Find it. Share it.</h3><p>Add friends by email or invite them with a link. When you find something they’d love, send it from your iPhone’s share sheet with a note if you like.</p>
         </div>
         <div>
           <img src="/queue-widget.webp" width="640" height="320" loading="lazy" alt="Recent links in the Queue widget on the iPhone Home Screen">
-          <span class="number" aria-hidden="true">02 /</span><h3>A place for “later”.</h3><p>Articles, videos, recipes, gift ideas. They’re all in your Queue, not buried in a conversation.</p>
+          <span class="number" aria-hidden="true">02 /</span><h3>A place for “later”.</h3><p>Articles, videos, recipes, gift ideas. Sort your Queue by age, filter by app or site, or search by who sent a link and when.</p>
         </div>
         <div>
           <img src="/link-reactions.webp" width="640" height="320" loading="lazy" alt="A shared article with a heart reaction and two comments">
-          <span class="number" aria-hidden="true">03 /</span><h3>Stay in the loop.</h3><p>Catch up in your own time. React, leave a comment, and see when your friends have seen what you sent.</p>
+          <span class="number" aria-hidden="true">03 /</span><h3>Stay in the loop.</h3><p>Catch up in your own time. React, leave a comment with a photo, and see when your friends have seen what you sent.</p>
         </div>
       </div>
     </section>`,
