@@ -90,6 +90,7 @@ struct ActivityScreen: View {
             }
         }
         .personSheet($selectedPerson, onMessage: message)
+        .overlay(alignment: .bottom) { ToastView() }
     }
 
     private func message(_ person: String) {

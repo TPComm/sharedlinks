@@ -220,6 +220,7 @@ private struct SwipeQueueComments: View {
                 Task { await thread.load(linkID, model: model) }
             }
         }
+        .overlay(alignment: .bottom) { ToastView() }
         .presentationDetents([.medium, .large])
         .onChange(of: model.inbox.links.contains { $0.id == linkID }, initial: true) { _, linkExists in
             if !linkExists { dismiss() }
