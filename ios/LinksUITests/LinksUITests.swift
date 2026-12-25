@@ -365,9 +365,16 @@ final class LinksUITests: XCTestCase {
 
         let done = app.buttons["swipeQueue.comments.done"]
         XCTAssert(done.waitForExistence(timeout: 5))
-        app.buttons["comment.person.\(comment.id)"].tap()
-        app.buttons["personSheet.block"].tap()
-        app.alerts["Block Friend?"].buttons["Block"].tap()
+        let person = app.buttons["comment.person.\(comment.id)"]
+        XCTAssert(person.waitForExistence(timeout: 10))
+        XCTAssert(person.isHittable)
+        person.tap()
+        let block = app.buttons["personSheet.block"]
+        XCTAssert(block.waitForExistence(timeout: 10), "The person sheet didn't open over Swipe Queue comments")
+        block.tap()
+        let confirm = app.alerts["Block Friend?"].buttons["Block"]
+        XCTAssert(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
 
         XCTAssert(done.waitForNonExistence(timeout: 5), "Comments stayed open after the link was hidden")
         XCTAssert(app.scrollViews["swipeQueue"].exists)

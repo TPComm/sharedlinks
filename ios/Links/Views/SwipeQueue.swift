@@ -214,12 +214,12 @@ private struct SwipeQueueComments: View {
             }
             .safeAreaInset(edge: .bottom) { CommentComposer(thread: thread, linkID: linkID) }
             .scrollDismissesKeyboard(.interactively)
+            .personSheet($selectedPerson, onMessage: onMessage)
             .task { await thread.load(linkID, model: model) }
             .onChange(of: model.inboxRefresh) { _, _ in
                 Task { await thread.load(linkID, model: model) }
             }
         }
-        .personSheet($selectedPerson, onMessage: onMessage)
         .presentationDetents([.medium, .large])
         .onChange(of: model.inbox.links.contains { $0.id == linkID }, initial: true) { _, linkExists in
             if !linkExists { dismiss() }
