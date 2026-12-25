@@ -282,6 +282,7 @@ export class Accounts {
   }
 
   chatLink(groupId: number) {
+    if (!this.config.allowChatInviteLinks) return null;
     const row = this.db.query("SELECT * FROM chat_invite_links WHERE group_id = ?").get(groupId) as
       { token: string; created_at: number; created_by: string | null } | null;
     return row ? { url: `${this.config.publicUrl}/invite/${row.token}`, created_at: row.created_at, created_by: row.created_by } : null;

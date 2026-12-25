@@ -279,6 +279,7 @@ describe("server kill switches", () => {
       const kind = `/api/invites/kind/${token}`;
       expect((await request(kind)).data).toEqual({ open: true });
       config.allowChatInviteLinks = false;
+      expect(await request(path, owner)).toMatchObject({ status: 200, data: { link: null } });
       for (const body of [{}, { reset: true }]) {
         expect(await request(path, { ...owner, body })).toMatchObject({
           status: 403, data: { error: "Chat invite links are currently disabled." },
@@ -288,11 +289,13 @@ describe("server kill switches", () => {
       expect((await request(`/invite/${token}`)).status).toBe(404);
       expect((await request("/api/invites/accept", { ...guest, body: { token } })).status).toBe(404);
       config.allowChatInviteLinks = true;
+      expect(await request(path, owner)).toMatchObject({ status: 200, data: { link: made.data.link } });
       expect((await request(kind)).data).toEqual({ open: true });
       expect((await request("/api/invites/accept", { ...guest, body: { token } })).status).toBe(200);
       config.allowChatInviteLinks = false;
       expect(await request(path, { ...owner, method: "DELETE" })).toMatchObject({ status: 200, data: { link: null } });
       config.allowChatInviteLinks = true;
+      expect(await request(path, owner)).toMatchObject({ status: 200, data: { link: null } });
       expect((await request(kind)).data).toEqual({ open: false });
     }));
 
