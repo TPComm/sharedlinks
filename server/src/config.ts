@@ -24,9 +24,12 @@ export interface Config {
   /** Optional: with PKCE the code exchange works without it. */
   workosApiKey: string;
   workosApi: string;
+  allowOpenSignup: boolean;
+  allowChatInviteLinks: boolean;
+  allowCommentPhotos: boolean;
   /**
    * The old ALLOWED_EMAILS guest list (emails or "@domain.com"). Only the v7 migration reads it, to
-   * decide who of those already signed up stays in; invites are the only way in now.
+   * decide who of those already signed up stays in.
    */
   legacyAllowedEmails: string[];
   /** Let preview fetches reach private/loopback addresses. Only for tests. */
@@ -65,6 +68,8 @@ export function parseBuildNumber(value: string | null | undefined): number | nul
   return Number.isSafeInteger(build) ? build : null;
 }
 
+const enabledByDefault = (value: string | undefined) => value !== "0" && value?.toLowerCase() !== "false";
+
 export function configFromEnv(env: Record<string, string | undefined> = process.env): Config {
   const port = Number(env.PORT ?? 8000);
   const passTypeId = env.WALLET_PASS_TYPE_ID?.trim();
@@ -88,6 +93,9 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     workosClientId: env.WORKOS_CLIENT_ID ?? "",
     workosApiKey: env.WORKOS_API_KEY ?? "",
     workosApi: (env.WORKOS_API ?? "https://api.workos.com").replace(/\/+$/, ""),
+    allowOpenSignup: enabledByDefault(env.ALLOW_OPEN_SIGNUP),
+    allowChatInviteLinks: enabledByDefault(env.ALLOW_CHAT_INVITE_LINKS),
+    allowCommentPhotos: enabledByDefault(env.ALLOW_COMMENT_PHOTOS),
     legacyAllowedEmails: (env.ALLOWED_EMAILS ?? "")
       .split(",")
       .map((e) => e.trim().toLowerCase())
