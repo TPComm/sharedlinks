@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Accounts, AuthError, INVITE_TOKEN_RE, MAX_GROUP_MEMBERS, MAX_PHOTO_BYTES, photoType, publicUser, reportPhoto, validatePhoto } from "./accounts.ts";
-import type { Config } from "./config.ts";
+import { parseBuildNumber, type Config } from "./config.ts";
 import { clearPendingRequestsBetween, defaultGroup, deleteEmptyGroups, deleteLink, ensureDirectChatsFor, LEGACY, now, openDatabase, removeDirectChat, sharesGroupWithDirectPeer, SHARED_SENDER_LINK, UNSEEN_LINK, VISIBLE_LINK as VISIBLE, type CommentRow, type GroupRow, type LinkRow, type UserRow } from "./db.ts";
 import { BadRequest, canonical, clipText, extractUrl } from "./links.ts";
 import { changelogPage, landingPage } from "./landing.ts";
@@ -173,7 +173,7 @@ function privacyPage(email: string, sessionDays: number): string {
 <li><b>What you do in Links:</b> the links you send and their notes, your comments and any photos you attach, which links you've seen, your reactions, your private favorites, the reports you make and the people you block. For each link the server also fetches its title, author and thumbnail from the link's page.</li>
 <li><b>Invites you send:</b> the email address you invite, if you type one, when the invite expires, and who used it. They start a private chat with your friend; cancelling an invite deletes it. Chat invite links let people already on Links join a chat; their token, creator and creation time are stored until someone in the chat turns the link off or resets it (or the chat is deleted).</li>
 <li><b>Signed-in devices:</b> a scrambled (hashed) copy of each device's sign-in token, with when it was created and last used, and the push notification token Apple gives the app on that device, which the server uses to send it notifications.</li>
-<li><b>Server logs:</b> one line per request, with what was asked for (for example, "mark link 12 seen") and whether it worked, plus messages about errors and events, which can include a link's address or an account's ID. They're used to fix problems.</li>
+<li><b>Server logs:</b> request logs show what was asked for (for example, "mark link 12 seen"), whether it worked, how long it took and, when sent, the Links app build number. The server also logs errors and events, which can include a link's address or an account's ID. These logs are used to fix problems.</li>
 <li><b>Server health:</b> the server computer's CPU, memory, disk and network use, once a minute. It's about the server, not about you.</li>
 <li><b>Backups:</b> a copy of the server's database, made every day.</li>
 </ul>
@@ -669,16 +669,26 @@ export function createApp(config: Config, opts: AppOptions = {}) {
   type Handler<R extends Request> = (req: R, me: string) => Response | Promise<Response>;
 
   /** Wrap a route: map errors to JSON, log, and (unless public) require a session. */
-  function route<R extends Request>(handler: Handler<R>, opts: { public?: boolean; logPath?: string } = {}) {
+  function route<R extends Request>(handler: Handler<R>, opts: { public?: boolean; logPath?: string; allowOutdated?: boolean } = {}) {
     return async (req: R): Promise<Response> => {
-      const path = opts.logPath ?? new URL(req.url).pathname;
+      const started = performance.now();
+      const pathname = new URL(req.url).pathname;
+      const path = opts.logPath ?? pathname;
+      const build = parseBuildNumber(req.headers.get("X-Links-Build"));
       let res: Response;
       try {
-        const me = accounts.sessionUser(bearer(req));
-        if (!me && !opts.public) {
-          res = json({ error: "Sign in to continue." }, 401);
+        if (pathname.startsWith("/api/") && !opts.allowOutdated && config.minBuild > 0 && (build ?? 0) < config.minBuild) {
+          res = json({
+            error: "Update Links to continue.",
+            code: "update_required",
+            minBuild: config.minBuild,
+            storeUrl: config.appStoreId ? `https://apps.apple.com/app/id${encodeURIComponent(config.appStoreId)}` : null,
+          }, 426);
         } else {
-          res = await handler(req, me ?? "");
+          const me = accounts.sessionUser(bearer(req));
+          res = !me && !opts.public
+            ? json({ error: "Sign in to continue." }, 401)
+            : await handler(req, me ?? "");
         }
       } catch (e) {
         if (e instanceof AuthError) res = json({ error: e.message }, e.status);
@@ -690,7 +700,10 @@ export function createApp(config: Config, opts: AppOptions = {}) {
           res = json({ error: "Something went wrong." }, 500);
         }
       }
-      if (config.logRequests && (path !== "/api/state" || res.status >= 500)) console.log(`${req.method} ${path} ${res.status}`);
+      if (config.logRequests && (path !== "/api/state" || res.status === 426 || res.status >= 500)) {
+        const ms = Math.round(performance.now() - started);
+        console.log(`${req.method} ${path} ${res.status} ${ms}ms${build && build > 0 ? ` build=${build}` : ""}`);
+      }
       return res;
     };
   }
@@ -758,7 +771,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       POST: route((req) => {
         accounts.endSession(bearer(req)!);
         return json({ ok: true });
-      }),
+      }, { allowOutdated: true }),
     },
 
     // The app's APNs token for this session. Signing out (which ends the session) removes it, and

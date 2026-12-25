@@ -42,6 +42,7 @@ export interface Config {
   appleAppIds: string[];
   /** The app's numeric App Store ID, for the Smart App Banner on the web pages. Empty = no banner. */
   appStoreId: string;
+  minBuild: number;
   /** Pause between re-fetches of old links' previews after an upgrade; 0 turns that off. */
   previewBackfillMs: number;
   catchupIntervalMs: number;
@@ -60,6 +61,12 @@ export type ApnsEnv = "production" | "sandbox";
 
 /** Same as LINKS_SUPPORT_URL in ios/Config.xcconfig. */
 export const DEFAULT_SUPPORT_EMAIL = "support@tpcomm.co";
+
+export function parseBuildNumber(value: string | null | undefined): number | null {
+  if (value == null || !/^\d+$/.test(value)) return null;
+  const build = Number(value);
+  return Number.isSafeInteger(build) ? build : null;
+}
 
 const enabledByDefault = (value: string | undefined) => value !== "0" && value?.toLowerCase() !== "false";
 
@@ -104,6 +111,7 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
       .map((id) => id.trim())
       .filter(Boolean),
     appStoreId: env.APP_STORE_ID?.trim() ?? "",
+    minBuild: parseBuildNumber(env.MIN_BUILD?.trim()) ?? 0,
     apnsTeamId: env.APNS_TEAM_ID?.trim() ?? "",
     apnsTopic: env.APNS_TOPIC?.trim() ?? "",
     apnsKey: env.APNS_KEY_ID?.trim() && env.APNS_KEY_FILE?.trim()

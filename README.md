@@ -440,6 +440,18 @@ the legacy people approved for your account.
 
 API endpoints except sign-in need `Authorization: Bearer <session token>`; pages marked public do not.
 
+The iOS app sends its integer build number (`CFBundleVersion`) as `X-Links-Build`. Set the
+server's `MIN_BUILD` environment variable (also accepted by `deploy/setup.sh`) to require a
+minimum build. Leave it unset or set it to `0` to disable the check. Enable it only after the
+required build is available from the App Store.
+
+When enabled, `/api/*` requests with a missing, invalid or older build get HTTP 426 before sign-in
+is checked: `{ "error": "Update Links to continue.", "code": "update_required",
+"minBuild": 25, "storeUrl": "https://apps.apple.com/app/id123456789" }`. The actual build number
+and App Store URL depend on `MIN_BUILD` and `APP_STORE_ID`; `storeUrl` is null without an ID.
+Non-API pages are unaffected, and authenticated clients can always revoke a session with
+`POST /api/auth/logout`.
+
 | Method | Path | Body / notes |
 | --- | --- | --- |
 | GET | `/api/wrapped` | `?start=<unix seconds>&end=<unix seconds>[&group_id=<id>]` → `{start, end, received, sent, watched, top_sender, top_platform, most_reacted}`; integer half-open range shorter than 367 days to allow local leap years with offset changes, current visible chats only; top fields null without qualifying shares, `most_reacted` contains link fields with `sender_name` and a numeric `reactions` count; 400 for invalid dates, 404 for a chat you aren't in |
