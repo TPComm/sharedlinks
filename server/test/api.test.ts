@@ -214,6 +214,116 @@ async function call(path: string, opts: { method?: string; token?: string; body?
   return { status: res.status, data, headers: res.headers };
 }
 
+describe("server kill switches", () => {
+  async function withServer(run: (config: typeof baseConfig, app: ReturnType<typeof startServer>["app"],
+    request: typeof call, endpoint: string) => Promise<void>) {
+    const { dir, cleanup } = tempDir();
+    const config = { ...baseConfig, dataDir: dir };
+    const { app, server } = startServer(config);
+    const endpoint = server.url.origin;
+    const request: typeof call = (path, opts) => call(path, opts, endpoint);
+    try {
+      await run(config, app, request, endpoint);
+    } finally {
+      app.push.close();
+      server.stop(true);
+      await app.idle();
+      app.db.close();
+      cleanup();
+    }
+  }
+
+  const signInHere = (request: typeof call, code: string, invite?: string) =>
+    request("/api/auth/token", { body: { code, code_verifier: VERIFIER, invite } });
+  const tokenOf = (url: string) => new URL(url).pathname.split("/").pop()!;
+
+  test("invite-only sign-up admits personal and Wallet invitees and keeps existing members signed in", () =>
+    withServer(async (config, app, request) => {
+      const member = await signInHere(request, "good");
+      expect(member.status).toBe(200);
+      const owner = { token: member.data.token };
+      const made = await request("/api/invites", { ...owner, body: { email: "emailguest@example.test" } });
+      expect(made.status).toBe(201);
+      const personal = tokenOf(made.data.invite.url);
+      const wallet = app.accounts.walletInviteToken(member.data.user.id);
+      const group = await request("/api/groups", { ...owner, body: {} });
+      const chatLink = await request(`/api/groups/${group.data.group.id}/link`, { ...owner, method: "POST" });
+      expect(chatLink.status).toBe(201);
+
+      config.allowOpenSignup = false;
+      const denied = { status: 403, data: { error: "Sign-ups are currently invite-only." } };
+      expect(await signInHere(request, "openSignup")).toMatchObject(denied);
+      expect(await signInHere(request, "openSignup", personal)).toMatchObject(denied);
+      expect(await signInHere(request, "openSignup", tokenOf(chatLink.data.link.url))).toMatchObject(denied);
+      expect(app.accounts.isMember("user_OPENSIGNUP")).toBe(false);
+      expect((await signInHere(request, "good")).status).toBe(200);
+      for (const [code, invite] of [["emailGuest", personal], ["walletGuest1", wallet]] as const) {
+        const signed = await signInHere(request, code, invite);
+        expect(signed.status).toBe(200);
+        expect(signed.data.group_id).toBeGreaterThan(0);
+        expect((await signInHere(request, code)).status).toBe(200);
+      }
+      config.allowOpenSignup = true;
+      expect(await signInHere(request, "openSignup")).toMatchObject({ status: 200, data: { group_id: null } });
+    }));
+
+  test("disabled chat invite links cannot be created, rotated, viewed publicly or redeemed, but can be deleted", () =>
+    withServer(async (config, app, request) => {
+      const owner = { token: app.accounts.mintSession("owner@example.test", "Owner") };
+      const guest = { token: app.accounts.mintSession("guest@example.test", "Guest") };
+      const group = await request("/api/groups", { ...owner, body: {} });
+      const path = `/api/groups/${group.data.group.id}/link`;
+      const made = await request(path, { ...owner, method: "POST" });
+      expect(made.status).toBe(201);
+      const token = tokenOf(made.data.link.url);
+      const kind = `/api/invites/kind/${token}`;
+      expect((await request(kind)).data).toEqual({ open: true });
+      config.allowChatInviteLinks = false;
+      for (const body of [{}, { reset: true }]) {
+        expect(await request(path, { ...owner, body })).toMatchObject({
+          status: 403, data: { error: "Chat invite links are currently disabled." },
+        });
+      }
+      expect(await request(kind)).toMatchObject({ status: 200, data: { open: false } });
+      expect((await request(`/invite/${token}`)).status).toBe(404);
+      expect((await request("/api/invites/accept", { ...guest, body: { token } })).status).toBe(404);
+      config.allowChatInviteLinks = true;
+      expect((await request(kind)).data).toEqual({ open: true });
+      expect((await request("/api/invites/accept", { ...guest, body: { token } })).status).toBe(200);
+      config.allowChatInviteLinks = false;
+      expect(await request(path, { ...owner, method: "DELETE" })).toMatchObject({ status: 200, data: { link: null } });
+      config.allowChatInviteLinks = true;
+      expect((await request(kind)).data).toEqual({ open: false });
+    }));
+
+  test("disabled comment photos block uploads without affecting text comments or existing images", () =>
+    withServer(async (config, app, request, endpoint) => {
+      const owner = { token: app.accounts.mintSession("owner@example.test", "Owner") };
+      const link = await request("/api/links", { ...owner, body: { url: `${origin}/plain?kill-switch` } });
+      expect(link.status).toBe(201);
+      const path = `/api/links/${link.data.link.id}/comments`;
+      const headers = { Authorization: `Bearer ${owner.token}` };
+      const upload = () => {
+        const body = new FormData();
+        body.set("photo", new Blob([PNG], { type: "image/png" }), "photo.png");
+        return fetch(endpoint + path, { method: "POST", headers, body });
+      };
+      const made = await upload();
+      expect(made.status).toBe(201);
+      const { comment } = await made.json() as { comment: { id: number } };
+      config.allowCommentPhotos = false;
+      const denied = await upload();
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toEqual({ error: "Comment photos are currently disabled." });
+      expect((await request(path, owner)).data.comments).toHaveLength(1);
+      expect((await request(path, { ...owner, body: { body: "" } })).status).toBe(400);
+      expect((await request(path, { ...owner, body: { body: "A reply" } })).status).toBe(201);
+      const image = await fetch(endpoint + `/api/comments/${comment.id}/photo`, { headers });
+      expect(image.status).toBe(200);
+      expect(new Uint8Array(await image.arrayBuffer())).toEqual(PNG);
+    }));
+});
+
 test("nudges are sender-only, private, limited per person and skip ineligible members", async () => {
   const dir = mkdtempSync(join(tmpdir(), "links-nudges-"));
   const { app, server } = startServer({ ...baseConfig, dataDir: dir, port: 0, previewBackfillMs: 0 });

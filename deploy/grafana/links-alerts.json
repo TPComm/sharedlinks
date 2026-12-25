@@ -139,6 +139,71 @@
         },
         {
           "annotations": {
+            "description": "At least one user report was recorded by links.service on links.tpcomm.co in the last 5m. Run links-server reports to review open reports.",
+            "runbook_url": "https://wittypine1276.grafana.net/d/links-overview",
+            "summary": "Links (links.tpcomm.co) received a user report in the last 5 minutes."
+          },
+          "condition": "B",
+          "data": [
+            {
+              "datasourceUid": "grafanacloud-logs",
+              "model": {
+                "expr": "sum(count_over_time({job=\"links\", host=\"links.tpcomm.co\", systemd_unit=\"links.service\"} |~ \"^report [0-9]+:\" [5m]))",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "queryType": "instant",
+                "refId": "A"
+              },
+              "queryType": "instant",
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 300,
+                "to": 0
+              }
+            },
+            {
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    }
+                  }
+                ],
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "B",
+                "type": "threshold"
+              },
+              "refId": "B",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              }
+            }
+          ],
+          "execErrState": "Error",
+          "for": "0s",
+          "isPaused": false,
+          "labels": {
+            "severity": "warning",
+            "team": "links"
+          },
+          "noDataState": "OK",
+          "notification_settings": {
+            "receiver": "Links \u2192 Sherlog (Devin webhook)",
+            "repeat_interval": "4h"
+          },
+          "title": "Links user report",
+          "uid": "links-user-report"
+        },
+        {
+          "annotations": {
             "description": "Fires when / on instance links.tpcomm.co has under 15% free space for 10m. Scoped to the prod instance so test hosts never fire it.",
             "runbook_url": "https://wittypine1276.grafana.net/d/links-overview",
             "summary": "Links (links.tpcomm.co) root disk has only {{ printf \"%.1f\" $values.A.Value }}% free."

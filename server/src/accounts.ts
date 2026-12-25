@@ -254,7 +254,7 @@ export class Accounts {
   }
 
   openInvite(token: string) {
-    if (!INVITE_TOKEN_RE.test(token)) return null;
+    if (!this.config.allowChatInviteLinks || !INVITE_TOKEN_RE.test(token)) return null;
     return this.db.query(`SELECT i.*, u.name AS inviter FROM chat_invite_links i
       LEFT JOIN users u ON u.id = i.created_by WHERE i.token = ?`).get(token) as
       { group_id: number; created_by: string | null; inviter: string | null } | null;
@@ -658,6 +658,9 @@ export class Accounts {
       }
       const invite = this.findInvite(inviteToken, email, !!user.email_verified);
       const wallet = invite ? null : this.walletInvite(inviteToken);
+      if (!invite && !wallet && !this.config.allowOpenSignup) {
+        throw new AuthError("Sign-ups are currently invite-only.", 403);
+      }
       this.admit(user.id);
       if (wallet) return this.connectDirect(wallet.invited_by, user.id);
       if (!invite) return null;
