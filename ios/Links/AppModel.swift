@@ -974,6 +974,10 @@ final class AppModel {
 
     /// Done or skipped: either way it doesn't come back by itself.
     func finishTour() {
+        // Someone new has nothing to catch up on; a replay leaves unread announcements alone.
+        if !tourCompleted {
+            for tour in FeatureTour.allCases { FeatureTours.shared.markSeen(tour.id) }
+        }
         Onboarding.shared.completeTour()
         tourCompleted = true
         dismissingWelcomeTour = true

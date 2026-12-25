@@ -94,8 +94,9 @@ Wallet. Resetting the code leaves existing chats alone.
 
 ## Feature tours
 
-New features appear once per device after the welcome tour, and can be replayed from
-**Profile → What's New**. To add one, add a stable case to `FeatureTour` in
+New features appear once per device. Finishing or skipping the welcome tour for the first time
+marks the existing ones seen, so new people only get later additions; all of them can be replayed
+from **Profile → What's New**. To add one, add a stable case to `FeatureTour` in
 `ios/Links/Views/FeatureTour.swift`, supply its page content and optional action, and add an
 assertion to `ios/LinksUITests/FeatureTourUITests.swift`. Case order is presentation order;
 never rename a shipped case's id. `FeatureTours` in LinksKit keeps seen ids in App Group defaults.
