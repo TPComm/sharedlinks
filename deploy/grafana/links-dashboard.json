@@ -1479,7 +1479,7 @@
             "type": "loki",
             "uid": "${loki}"
           },
-          "expr": "{job=\"links\", host=\"$host\", systemd_unit=\"links.service\"} !~ \"^[A-Z]+ /\\\\S* [23]\\\\d\\\\d$\" |~ \"(?i)error|failed|exception|warn| [45]\\\\d\\\\d$\"",
+          "expr": "{job=\"links\", host=\"$host\", systemd_unit=\"links.service\"} !~ \"^[A-Z]+ /\\\\S* [23]\\\\d\\\\d( [0-9]+ms( build=[0-9]+)?)?$\" |~ \"(?i)error|failed|exception|warn|^[A-Z]+ /\\\\S* [45]\\\\d\\\\d( [0-9]+ms( build=[0-9]+)?)?$\"",
           "queryType": "range"
         }
       ],

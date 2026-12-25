@@ -74,7 +74,7 @@
         },
         {
           "annotations": {
-            "description": "Counts request log lines ending in a 5xx status from links.service on host links.tpcomm.co; fires at 5 or more in 5m. Test hosts don't ship logs with this host label.",
+            "description": "Counts requests returning 5xx from links.service on host links.tpcomm.co; fires at 5 or more in 5m. Test hosts don't ship logs with this host label.",
             "runbook_url": "https://wittypine1276.grafana.net/d/links-overview",
             "summary": "Links (links.tpcomm.co) returned {{ $values.A }} HTTP 5xx responses in the last 5 minutes."
           },
@@ -83,7 +83,7 @@
             {
               "datasourceUid": "grafanacloud-logs",
               "model": {
-                "expr": "sum(count_over_time({job=\"links\", host=\"links.tpcomm.co\", systemd_unit=\"links.service\"} |~ \"^[A-Z]+ /[^ ]* 5[0-9][0-9]$\" [5m]))",
+                "expr": "sum(count_over_time({job=\"links\", host=\"links.tpcomm.co\", systemd_unit=\"links.service\"} |~ \"^[A-Z]+ /[^ ]* 5[0-9][0-9]( [0-9]+ms( build=[0-9]+)?)?$\" [5m]))",
                 "intervalMs": 1000,
                 "maxDataPoints": 43200,
                 "queryType": "instant",
