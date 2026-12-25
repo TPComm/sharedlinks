@@ -668,7 +668,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
   type Handler<R extends Request> = (req: R, me: string) => Response | Promise<Response>;
 
   /** Wrap a route: map errors to JSON, log, and (unless public) require a session. */
-  function route<R extends Request>(handler: Handler<R>, opts: { public?: boolean; logPath?: string } = {}) {
+  function route<R extends Request>(handler: Handler<R>, opts: { public?: boolean; logPath?: string; allowOutdated?: boolean } = {}) {
     return async (req: R): Promise<Response> => {
       const started = performance.now();
       const pathname = new URL(req.url).pathname;
@@ -676,7 +676,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       const build = parseBuildNumber(req.headers.get("X-Links-Build"));
       let res: Response;
       try {
-        if (pathname.startsWith("/api/") && config.minBuild > 0 && (build ?? 0) < config.minBuild) {
+        if (pathname.startsWith("/api/") && !opts.allowOutdated && config.minBuild > 0 && (build ?? 0) < config.minBuild) {
           res = json({
             error: "Update Links to continue.",
             code: "update_required",
@@ -770,7 +770,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       POST: route((req) => {
         accounts.endSession(bearer(req)!);
         return json({ ok: true });
-      }),
+      }, { allowOutdated: true }),
     },
 
     // The app's APNs token for this session. Signing out (which ends the session) removes it, and

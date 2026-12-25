@@ -433,11 +433,12 @@ server's `MIN_BUILD` environment variable (also accepted by `deploy/setup.sh`) t
 minimum build. Leave it unset or set it to `0` to disable the check. Enable it only after the
 required build is available from the App Store.
 
-When enabled, any `/api/*` request with a missing, invalid or older build gets HTTP 426 before
-sign-in is checked: `{ "error": "Update Links to continue.", "code": "update_required",
+When enabled, `/api/*` requests with a missing, invalid or older build get HTTP 426 before sign-in
+is checked: `{ "error": "Update Links to continue.", "code": "update_required",
 "minBuild": 25, "storeUrl": "https://apps.apple.com/app/id123456789" }`. The actual build number
 and App Store URL depend on `MIN_BUILD` and `APP_STORE_ID`; `storeUrl` is null without an ID.
-Non-API pages are unaffected.
+Non-API pages are unaffected, and authenticated clients can always revoke a session with
+`POST /api/auth/logout`.
 
 | Method | Path | Body / notes |
 | --- | --- | --- |

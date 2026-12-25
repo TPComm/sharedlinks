@@ -25,6 +25,22 @@ test("by default, authenticated requests don't need a build header", async () =>
   });
 });
 
+test.each([null, "24"])("logout revokes the session even on outdated builds (%j)", async (build) => {
+  await withServer({ MIN_BUILD: "25" }, async (url, token) => {
+    const logout = new URL("/api/auth/logout", url);
+    const me = new URL("/api/me", url);
+    const auth = { Authorization: `Bearer ${token}`, "X-Links-Build": "25" };
+    const headers = new Headers(build === null ? {} : { "X-Links-Build": build });
+    expect((await fetch(me, { headers: auth })).status).toBe(200);
+    expect((await fetch(logout, { method: "POST", headers })).status).toBe(401);
+    headers.set("Authorization", auth.Authorization);
+    const res = await fetch(logout, { method: "POST", headers });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect((await fetch(me, { headers: auth })).status).toBe(401);
+  });
+});
+
 test("the build floor runs before authentication and leaves public pages alone", async () => {
   const log = spyOn(console, "log").mockImplementation(() => {});
   try {
