@@ -347,6 +347,38 @@ final class LinksUITests: XCTestCase {
         XCTAssertFalse(app.buttons["swipeQueue.open"].exists, "Swipe Through offered on an empty Queue")
     }
 
+    func testReportingAPersonFromSwipeQueueCommentsShowsToast() throws {
+        let api = server!
+        let me = try api.state(as: api.me).me
+        let name = "Swipe Queue Report \(shortID())"
+        let chat = try api.startChat(name: name, members: [me], as: api.friend)
+        leaveAfterwards(chat.id)
+        let link = try api.add(uniqueURL(), to: chat.id, as: api.friend)
+        let comment = try api.addComment(link.id, body: "A comment from the sender", as: api.friend)
+        launch()
+        pickChat(name)
+        waitForRow(link, in: "toWatch")
+        app.buttons["swipeQueue.open"].tap()
+        app.buttons["swipeQueue.comments"].firstMatch.tap()
+
+        let done = app.buttons["swipeQueue.comments.done"]
+        XCTAssert(done.waitForExistence(timeout: 5))
+        let person = app.buttons["comment.person.\(comment.id)"]
+        XCTAssert(person.waitForExistence(timeout: 10))
+        XCTAssert(person.isHittable)
+        person.tap()
+
+        let report = app.buttons["personSheet.report"]
+        XCTAssert(report.waitForExistence(timeout: 5))
+        report.tap()
+        app.buttons["Harassment or Bullying"].tap()
+
+        let toast = app.staticTexts["Reported Friend"]
+        XCTAssert(toast.waitForExistence(timeout: 5))
+        XCTAssert(toast.isHittable)
+        XCTAssert(done.isHittable)
+    }
+
     func testBlockingTheLinkSenderClosesSwipeQueueComments() throws {
         let api = server!
         let me = try api.state(as: api.me).me
@@ -737,6 +769,28 @@ final class LinksUITests: XCTestCase {
     }
 
     // MARK: Comments
+
+    func testReportingAPersonFromActivityShowsToast() throws {
+        let link = try seed(by: server.me)
+        let comment = try server.addComment(link.id, body: "Activity reply", as: server.friend)
+        launch()
+        let activity = app.buttons["activity.open"]
+        XCTAssert(activity.waitForExistence(timeout: 10))
+        activity.tap()
+        let row = app.buttons["activity.comment.\(link.id).\(comment.id)"]
+        XCTAssert(row.waitForExistence(timeout: 10))
+        menu(on: row, item: "View Friend").tap()
+
+        let report = app.buttons["personSheet.report"]
+        XCTAssert(report.waitForExistence(timeout: 5))
+        report.tap()
+        app.buttons["Harassment or Bullying"].tap()
+
+        let toast = app.staticTexts["Reported Friend"]
+        XCTAssert(toast.waitForExistence(timeout: 5))
+        XCTAssert(toast.isHittable)
+        XCTAssert(app.navigationBars["Activity"].exists)
+    }
 
     func testActivityShowsReactionsAndOpensComments() throws {
         let link = try seed(by: server.me, note: String(repeating: "Activity link with a long sender note. ", count: 18))
