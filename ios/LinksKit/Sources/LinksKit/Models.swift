@@ -691,12 +691,24 @@ public extension InboxState {
         let idsByName = Dictionary(grouping: Set(links.map(\.addedBy))) { id in
             id == me ? "You" : name(of: id)
         }
-        return idsByName.flatMap { name, ids in
+        var usedLabels = Set(idsByName.keys)
+        usedLabels.insert(InboxSearchSender.unfilteredLabel)
+        return idsByName.sorted { $0.key < $1.key }.flatMap { name, ids in
             let idsBySuffix = Dictionary(grouping: ids) { String($0.suffix(6)) }
             let needsQualifier = ids.count > 1 || name == InboxSearchSender.unfilteredLabel
-            return ids.map { id in
+            return ids.sorted().map { id in
+                guard needsQualifier else { return InboxSearchSender(id: id, label: name) }
                 let suffix = String(id.suffix(6))
-                let label = needsQualifier ? "\(name) (\(idsBySuffix[suffix]?.count == 1 ? suffix : id))" : name
+                let qualifier = idsBySuffix[suffix]?.count == 1 ? suffix : id
+                var label = "\(name) (\(qualifier))"
+                if !usedLabels.insert(label).inserted {
+                    label = "\(name) (\(id))"
+                    var number = 2
+                    while !usedLabels.insert(label).inserted {
+                        label = "\(name) (\(id), \(number))"
+                        number += 1
+                    }
+                }
                 return InboxSearchSender(id: id, label: label)
             }
         }.sorted {
