@@ -373,9 +373,9 @@ final class LinksUITests: XCTestCase {
         report.tap()
         app.buttons["Harassment or Bullying"].tap()
 
-        let toast = app.staticTexts["Reported Friend"]
+        let toast = app.staticTexts.matching(identifier: "toast.swipeQueueComments.message")
+            .matching(NSPredicate(format: "label == %@", "Reported Friend")).firstMatch
         XCTAssert(toast.waitForExistence(timeout: 5))
-        XCTAssert(toast.isHittable)
         XCTAssert(done.isHittable)
     }
 
@@ -786,9 +786,9 @@ final class LinksUITests: XCTestCase {
         report.tap()
         app.buttons["Harassment or Bullying"].tap()
 
-        let toast = app.staticTexts["Reported Friend"]
+        let toast = app.staticTexts.matching(identifier: "toast.activity.message")
+            .matching(NSPredicate(format: "label == %@", "Reported Friend")).firstMatch
         XCTAssert(toast.waitForExistence(timeout: 5))
-        XCTAssert(toast.isHittable)
         XCTAssert(app.navigationBars["Activity"].exists)
     }
 

@@ -186,6 +186,7 @@ struct RootView: View {
 /// A short confirmation that slides up and fades, like the system's "Copied" HUD.
 struct ToastView: View {
     @Environment(AppModel.self) private var model
+    var messageAccessibilityIdentifier: String? = nil
 
     var body: some View {
         ZStack {
@@ -196,13 +197,15 @@ struct ToastView: View {
                             model.toast = nil
                             model.handle(DeepLink.open(linkID: id).url)
                         } label: {
-                            label(toast.message, actionable: true)
+                            label(Text(toast.message), actionable: true)
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("Opens the existing link")
                         .accessibilityIdentifier("toast.openExistingLink")
+                    } else if let messageAccessibilityIdentifier {
+                        label(Text(toast.message).accessibilityIdentifier(messageAccessibilityIdentifier))
                     } else {
-                        label(toast.message)
+                        label(Text(toast.message))
                     }
                 }
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
@@ -220,9 +223,9 @@ struct ToastView: View {
         .sensoryFeedback(.success, trigger: model.currentToast) { _, new in new != nil }
     }
 
-    private func label(_ message: String, actionable: Bool = false) -> some View {
+    private func label(_ message: some View, actionable: Bool = false) -> some View {
         HStack(spacing: 8) {
-            Text(message)
+            message
             if actionable { Image(systemName: "chevron.right").accessibilityHidden(true) }
         }
         .font(.subheadline.weight(.semibold))
