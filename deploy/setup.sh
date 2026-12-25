@@ -47,7 +47,8 @@ fi
 {
   echo "PUBLIC_URL=https://$DOMAIN"
   for key in WORKOS_CLIENT_ID WORKOS_API_KEY SUPPORT_EMAIL APPLE_APP_IDS APP_STORE_ID \
-             APNS_TEAM_ID APNS_TOPIC APNS_KEY_ID; do
+             APNS_TEAM_ID APNS_TOPIC APNS_KEY_ID \
+             ALLOW_OPEN_SIGNUP ALLOW_CHAT_INVITE_LINKS ALLOW_COMMENT_PHOTOS; do
     # An if, not &&: a trailing failed test would fail the pipeline and stop the script.
     if [[ -n "${!key:-}" ]]; then echo "$key=${!key}"; fi
   done

@@ -477,6 +477,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     }
     const form = await req.formData().catch(() => { throw new BadRequest("Couldn't read the photo upload."); });
     const photo = form.get("photo");
+    if (photo !== null && !config.allowCommentPhotos) throw new AuthError("Comment photos are currently disabled.", 403);
     if (!(photo instanceof File) || form.getAll("photo").length !== 1 || form.getAll("body").length > 1) {
       throw new BadRequest("Attach one photo.");
     }
@@ -1056,6 +1057,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       GET: route<WithId>((req, me) => json({ link: accounts.chatLink(linkGroup(req.params.id, me)) })),
       POST: route<WithId>(async (req, me) => {
         linkGroup(req.params.id, me);
+        if (!config.allowChatInviteLinks) throw new AuthError("Chat invite links are currently disabled.", 403);
         const { reset } = await readJson(req);
         if (reset !== undefined && typeof reset !== "boolean") throw new BadRequest("reset must be a boolean.");
         const link = asUser(me, () => {

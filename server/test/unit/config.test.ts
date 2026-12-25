@@ -14,6 +14,9 @@ describe("configFromEnv", () => {
       workosClientId: "",
       workosApiKey: "",
       workosApi: "https://api.workos.com",
+      allowOpenSignup: true,
+      allowChatInviteLinks: true,
+      allowCommentPhotos: true,
       legacyAllowedEmails: [],
       allowPrivateNetwork: false,
       logRequests: true,
@@ -28,6 +31,19 @@ describe("configFromEnv", () => {
       apnsHosts: { production: "https://api.push.apple.com", sandbox: "https://api.sandbox.push.apple.com" },
       walletPass: null,
     });
+  });
+
+  test.each([
+    ["0", false],
+    ["false", false],
+    ["FaLsE", false],
+    ["1", true],
+    ["true", true],
+    ["", true],
+  ])("kill switch setting %p allows features: %p", (value, allowed) => {
+    expect(configFromEnv({
+      ALLOW_OPEN_SIGNUP: value, ALLOW_CHAT_INVITE_LINKS: value, ALLOW_COMMENT_PHOTOS: value,
+    })).toMatchObject({ allowOpenSignup: allowed, allowChatInviteLinks: allowed, allowCommentPhotos: allowed });
   });
 
   test("APNs key: one for both environments, only with both its id and file", () => {
