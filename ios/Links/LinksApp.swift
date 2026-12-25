@@ -80,7 +80,9 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         Group {
-            if model.isSignedIn {
+            if model.updateRequired {
+                UpdateRequiredView(storeURL: model.updateStoreURL)
+            } else if model.isSignedIn {
                 InboxView()
                     .onAppear(perform: restoreNavigation)
                     .task(id: scenePhase) {
@@ -150,14 +152,16 @@ struct RootView: View {
             savedNavigation = try? JSONEncoder().encode(navigation)
         }
         .alert("Couldn't Do That", isPresented: Binding(
-            get: { model.errorMessage != nil },
+            get: { !model.updateRequired && model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } })
         ) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.errorMessage ?? "")
         }
-        .overlay(alignment: .bottom) { ToastView() }
+        .overlay(alignment: .bottom) {
+            if !model.updateRequired { ToastView() }
+        }
     }
 
     private func openPendingLink() {

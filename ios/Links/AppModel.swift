@@ -28,6 +28,9 @@ final class AppModel {
     private let chatMuteSaves = ChatMuteSaveQueue()
     private(set) var favoriteSaves: Set<Int> = []
     private(set) var isOffline = false
+    private(set) var updateRequired = false
+    private(set) var updateStoreURL: URL?
+    private(set) var updateCheckError: String?
     private(set) var isSigningIn = false
     private(set) var isDeletingAccount = false
 
@@ -114,7 +117,26 @@ final class AppModel {
     private var activityReads = ActivityReadState.load()
 
     var isSignedIn: Bool { token != nil }
-    var client: APIClient { APIClient(token: token) }
+    var client: APIClient {
+        var client = APIClient(token: token)
+        let session = sessionID
+        client.onUpdateRequired = { [weak self] storeURL in
+            guard let self, self.sessionID == session, !Task.isCancelled else { return }
+            self.requireUpdate(storeURL: storeURL)
+        }
+        return client
+    }
+
+    func requireUpdate(storeURL: URL?) {
+        updateStoreURL = storeURL
+        updateRequired = true
+        errorMessage = nil
+    }
+
+    func retryAfterUpdateCheck() async {
+        updateCheckError = nil
+        await loadAccount(retryingUpdate: true)
+    }
     /// The signed-in account, with email (the shared inbox only carries names and avatars).
     private(set) var account: LinkUser? = SessionStore.currentUser
     var me: LinkUser? { account ?? inbox.meUser }
@@ -223,6 +245,7 @@ final class AppModel {
             if !Self.isUITesting { UIApplication.shared.registerForRemoteNotifications() }
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
             // The person closed the sheet.
+        } catch APIError.updateRequired {
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -275,10 +298,28 @@ final class AppModel {
 
     // MARK: Account
 
-    func loadAccount() async {
+    func loadAccount(retryingUpdate: Bool = false) async {
         let session = sessionID
         let edits = notificationEdits
-        guard isSignedIn, let me = try? await client.me(), session == sessionID else { return }
+        guard isSignedIn || retryingUpdate else { return }
+        let me: MeResponse
+        do {
+            me = try await client.me()
+        } catch APIError.updateRequired {
+            return
+        } catch APIError.signedOut where retryingUpdate && session == sessionID {
+            if isSignedIn { endSession() }
+            clearUpdateRequirement()
+            return
+        } catch {
+            if retryingUpdate, session == sessionID { updateCheckError = error.localizedDescription }
+            return
+        }
+        guard session == sessionID else { return }
+        if retryingUpdate {
+            clearUpdateRequirement()
+            return
+        }
         setAccount(me.user)
         claimable = me.claimable
         if edits == notificationEdits {
@@ -289,6 +330,12 @@ final class AppModel {
             }
         }
         await loadFriendRequests()
+    }
+
+    private func clearUpdateRequirement() {
+        updateRequired = false
+        updateStoreURL = nil
+        errorMessage = nil
     }
 
     private func setNotificationsFromServer(_ settings: NotificationSettings?) {
@@ -582,7 +629,7 @@ final class AppModel {
     // MARK: Sync
 
     func refresh() async {
-        guard isSignedIn else { return }
+        guard isSignedIn, !updateRequired else { return }
         let session = sessionID
         let edits = localEdits
         do {
@@ -601,6 +648,7 @@ final class AppModel {
         } catch is CancellationError {
             // The scene went inactive; not an outage.
         } catch let error as URLError where error.code == .cancelled {
+        } catch APIError.updateRequired {
         } catch APIError.signedOut {
             if session == sessionID { endSession() }
         } catch {
@@ -611,8 +659,9 @@ final class AppModel {
     /// Poll while the app is in the foreground; faster right after adding (previews arrive), and
     /// slower when push notifications bring new links and badge changes.
     func pollWhileActive() async {
-        while !Task.isCancelled {
+        while !Task.isCancelled && !updateRequired {
             await refresh()
+            guard !updateRequired else { return }
             let interval: Duration = if fastPollUntil > .now {
                 .seconds(1.5)
             } else if await pushesArrive() {
@@ -632,7 +681,7 @@ final class AppModel {
     /// Sends the server this phone's APNs token. A failure just leaves polling as it was.
     /// Again each time the app comes to the front until it works, so a failed attempt isn't final.
     func registerDevice(_ deviceToken: String) async {
-        guard isSignedIn, registeredToken != deviceToken else { return }
+        guard isSignedIn, !updateRequired, registeredToken != deviceToken else { return }
         let session = sessionID
         #if DEBUG
         let env = "sandbox"

@@ -423,6 +423,37 @@ struct APIClientErrorTests {
         await #expect(throws: APIError.signedOut) { try await server.client().deleteAccount() }
     }
 
+    @Test func buildHeaderIsSentOnlyWhenPresent() async {
+        let server = StubServer(always: .json("{}", status: 401))
+        var client = server.client()
+        for build in ["25", "", nil] as [String?] {
+            client.buildNumber = build
+            await #expect(throws: APIError.signedOut) { try await client.me() }
+        }
+        #expect(server.requests.map { $0.header("X-Links-Build") } == ["25", nil, nil])
+    }
+
+    @Test func upgradeRequiredReturnsTheStoreURLAndNotifiesTheApp() async {
+        let storeURL = URL(string: "https://apps.apple.com/app/id123456789")
+        let server = StubServer(always: .json(
+            #"{"code":"update_required","minBuild":25,"storeUrl":"https://apps.apple.com/app/id123456789"}"#, status: 426
+        ))
+        await confirmation("notifies the app about a required update") { notified in
+            var client = server.client()
+            client.onUpdateRequired = { url in
+                #expect(url == storeURL)
+                notified()
+            }
+            await #expect(throws: APIError.updateRequired(storeURL: storeURL)) { try await client.me() }
+        }
+    }
+
+    @Test(arguments: ["{}", #"{"storeUrl":null}"#, ""])
+    func upgradeRequiredCanOmitTheStoreURL(_ body: String) async {
+        let server = StubServer(always: .json(body, status: 426))
+        await #expect(throws: APIError.updateRequired(storeURL: nil)) { try await server.client().me() }
+    }
+
     @Test func nudgeCooldownMessageReachesTheUser() async {
         let message = "You've already nudged them. Try again after 24 hours."
         let server = StubServer(always: .json(#"{"error":"\#(message)"}"#, status: 429))

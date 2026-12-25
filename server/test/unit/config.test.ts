@@ -22,12 +22,20 @@ describe("configFromEnv", () => {
       catchupIntervalMs: 60000,
       appleAppIds: [],
       appStoreId: "",
+      minBuild: 0,
       apnsTeamId: "",
       apnsTopic: "",
       apnsKey: null,
       apnsHosts: { production: "https://api.push.apple.com", sandbox: "https://api.sandbox.push.apple.com" },
       walletPass: null,
     });
+  });
+
+  test("MIN_BUILD accepts only non-negative safe integers", () => {
+    expect(configFromEnv({ MIN_BUILD: " 25 " }).minBuild).toBe(25);
+    for (const value of ["", "-1", "2.5", "2e1", "0x20", "invalid", "9007199254740992"]) {
+      expect(configFromEnv({ MIN_BUILD: value }).minBuild).toBe(0);
+    }
   });
 
   test("APNs key: one for both environments, only with both its id and file", () => {
