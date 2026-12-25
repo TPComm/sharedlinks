@@ -347,6 +347,34 @@ final class LinksUITests: XCTestCase {
         XCTAssertFalse(app.buttons["swipeQueue.open"].exists, "Swipe Through offered on an empty Queue")
     }
 
+    func testBlockingTheLinkSenderClosesSwipeQueueComments() throws {
+        let api = server!
+        let me = try api.state(as: api.me).me
+        let friend = try api.state(as: api.friend).me
+        let name = "Swipe Queue Moderation \(shortID())"
+        let chat = try api.startChat(name: name, members: [me], as: api.friend)
+        leaveAfterwards(chat.id)
+        addTeardownBlock { try? api.unblock(friend, as: api.me) }
+        let link = try api.add(uniqueURL(), to: chat.id, as: api.friend)
+        let comment = try api.addComment(link.id, body: "A comment from the sender", as: api.friend)
+        launch()
+        pickChat(name)
+        waitForRow(link, in: "toWatch")
+        app.buttons["swipeQueue.open"].tap()
+        app.buttons["swipeQueue.comments"].firstMatch.tap()
+
+        let done = app.buttons["swipeQueue.comments.done"]
+        XCTAssert(done.waitForExistence(timeout: 5))
+        app.buttons["comment.person.\(comment.id)"].tap()
+        app.buttons["personSheet.block"].tap()
+        app.alerts["Block Friend?"].buttons["Block"].tap()
+
+        XCTAssert(done.waitForNonExistence(timeout: 5), "Comments stayed open after the link was hidden")
+        XCTAssert(app.scrollViews["swipeQueue"].exists)
+        try api.eventually("link hidden from me") { try api.state(as: api.me).link(link.id) == nil ? true : nil }
+        XCTAssertNotNil(try api.state(as: api.friend).link(link.id))
+    }
+
     func testNewLinkDeepLinkClosesSwipeThrough() throws {
         let link = try seed(by: server.friend)
         let add = URL(string: "sharedlinks://add")!

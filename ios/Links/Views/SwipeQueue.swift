@@ -221,5 +221,8 @@ private struct SwipeQueueComments: View {
         }
         .personSheet($selectedPerson, onMessage: onMessage)
         .presentationDetents([.medium, .large])
+        .onChange(of: model.inbox.links.contains { $0.id == linkID }, initial: true) { _, linkExists in
+            if !linkExists { dismiss() }
+        }
     }
 }
