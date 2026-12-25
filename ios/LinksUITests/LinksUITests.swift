@@ -347,6 +347,41 @@ final class LinksUITests: XCTestCase {
         XCTAssertFalse(app.buttons["swipeQueue.open"].exists, "Swipe Through offered on an empty Queue")
     }
 
+    func testBlockingTheLinkSenderClosesSwipeQueueComments() throws {
+        let api = server!
+        let me = try api.state(as: api.me).me
+        let friend = try api.state(as: api.friend).me
+        let name = "Swipe Queue Moderation \(shortID())"
+        let chat = try api.startChat(name: name, members: [me], as: api.friend)
+        leaveAfterwards(chat.id)
+        addTeardownBlock { try? api.unblock(friend, as: api.me) }
+        let link = try api.add(uniqueURL(), to: chat.id, as: api.friend)
+        let comment = try api.addComment(link.id, body: "A comment from the sender", as: api.friend)
+        launch()
+        pickChat(name)
+        waitForRow(link, in: "toWatch")
+        app.buttons["swipeQueue.open"].tap()
+        app.buttons["swipeQueue.comments"].firstMatch.tap()
+
+        let done = app.buttons["swipeQueue.comments.done"]
+        XCTAssert(done.waitForExistence(timeout: 5))
+        let person = app.buttons["comment.person.\(comment.id)"]
+        XCTAssert(person.waitForExistence(timeout: 10))
+        XCTAssert(person.isHittable)
+        person.tap()
+        let block = app.buttons["personSheet.block"]
+        XCTAssert(block.waitForExistence(timeout: 10), "The person sheet didn't open over Swipe Queue comments")
+        block.tap()
+        let confirm = app.alerts["Block Friend?"].buttons["Block"]
+        XCTAssert(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+
+        XCTAssert(done.waitForNonExistence(timeout: 5), "Comments stayed open after the link was hidden")
+        XCTAssert(app.scrollViews["swipeQueue"].exists)
+        try api.eventually("link hidden from me") { try api.state(as: api.me).link(link.id) == nil ? true : nil }
+        XCTAssertNotNil(try api.state(as: api.friend).link(link.id))
+    }
+
     func testNewLinkDeepLinkClosesSwipeThrough() throws {
         let link = try seed(by: server.friend)
         let add = URL(string: "sharedlinks://add")!
@@ -953,6 +988,50 @@ final class LinksUITests: XCTestCase {
         XCTAssertNotNil(try server.state(as: server.me).link(link.id))
     }
 
+    func testReportingAndBlockingAPersonFromAComment() throws {
+        let api = server!
+        let friendID = try api.state(as: api.friend).me
+        let link = try api.add(uniqueURL(), as: api.me)
+        addTeardownBlock {
+            try? api.unblock(friendID, as: api.me)
+            try? api.delete(link.id, as: api.me)
+        }
+        let comment = try api.addComment(link.id, body: "A comment from Friend", as: api.friend)
+        launch()
+        app.tabBars.buttons["Sent"].tap()
+        waitForRow(link, in: "sent").tap()
+        let page = page(link)
+        XCTAssert(page.waitForExistence(timeout: 5))
+        let person = app.buttons["comment.person.\(comment.id)"]
+        for _ in 0..<4 where !person.isHittable { page.swipeUp() }
+        XCTAssert(person.isHittable)
+        person.tap()
+
+        let report = app.buttons["personSheet.report"]
+        XCTAssert(report.waitForExistence(timeout: 5))
+        report.tap()
+        app.buttons["Harassment or Bullying"].tap()
+        XCTAssert(app.staticTexts["Reported Friend"].waitForExistence(timeout: 5))
+        XCTAssertEqual(try api.comments(link.id, as: api.me).map(\.id), [comment.id])
+        XCTAssertTrue(person.isHittable)
+        person.tap()
+
+        let block = app.buttons["personSheet.block"]
+        XCTAssert(block.waitForExistence(timeout: 5))
+        block.tap()
+        let confirmation = app.alerts["Block Friend?"]
+        XCTAssert(confirmation.buttons["Block and Report"].waitForExistence(timeout: 5))
+        confirmation.buttons["Cancel"].tap()
+        XCTAssertEqual(try api.state(as: api.me).blocked, [])
+        block.tap()
+        confirmation.buttons["Block"].tap()
+
+        XCTAssert(app.staticTexts["comments.empty"].waitForExistence(timeout: 5))
+        try api.eventually("blocked Friend") { try api.state(as: api.me).blocked.contains(friendID) ? true : nil }
+        XCTAssertEqual(try api.comments(link.id, as: api.me).count, 0)
+        XCTAssertEqual(try api.comments(link.id, as: api.friend).map(\.id), [comment.id])
+    }
+
     // MARK: Changes
 
     func testAddingALinkInTheAppSendsIt() throws {
@@ -1284,7 +1363,7 @@ final class LinksUITests: XCTestCase {
         let sent = waitForRow(link, in: "sent")
         waitFor(sent, labelContaining: "\(emoji) ")
         sent.tap()
-        XCTAssert(page(link).staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(emoji) "))
+        XCTAssert(page(link).buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(emoji) "))
             .firstMatch.waitForExistence(timeout: 5))
     }
 

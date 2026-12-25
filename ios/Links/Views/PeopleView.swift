@@ -6,6 +6,7 @@ import SwiftUI
 /// invites, and Add Friend.
 struct PeopleList: View {
     @Environment(AppModel.self) private var model
+    let onMessage: @MainActor (String) -> Void
     @State private var inviting = false
     @State private var failure: String?
     @State private var loadingPass = false
@@ -14,6 +15,7 @@ struct PeopleList: View {
     @State private var passToAdd: WalletSheet?
     @State private var removingFriend: LinkUser?
     @State private var actingRequestID: Int?
+    @State private var selectedPerson: LinkUser?
 
     private struct WalletSheet: Identifiable {
         let id = UUID()
@@ -80,12 +82,13 @@ struct PeopleList: View {
             }
             Section {
                 ForEach(people) { user in
-                    HStack(spacing: 12) {
-                        AvatarView(user: user, size: 32)
-                        Text(user.name)
-                        Spacer()
-                        if user.id == model.me?.id {
-                            Text("You").foregroundStyle(.secondary)
+                    Group {
+                        if user.id != model.inbox.me {
+                            Button { selectedPerson = user } label: { personRow(user) }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("people.person.\(user.id)")
+                        } else {
+                            personRow(user)
                         }
                     }
                     .swipeActions {
@@ -173,6 +176,7 @@ struct PeopleList: View {
             InviteSheet().environment(model)
         }
         .sheet(item: $passToAdd) { $0.sheet }
+        .personSheet($selectedPerson, onMessage: onMessage)
         .confirmationDialog("Reset Friend QR Code?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Reset Friend QR Code", role: .destructive) {
                 Task { await resetWalletInvitePass() }
@@ -191,6 +195,18 @@ struct PeopleList: View {
             Text("This ends your 1-on-1 chat and permanently deletes its links and comments for both of you. You’ll stay in any shared group chats, and neither of you is blocked.")
         }
         .failureAlert($failure)
+    }
+
+    private func personRow(_ user: LinkUser) -> some View {
+        HStack(spacing: 12) {
+            AvatarView(user: user, size: 32)
+            Text(user.name)
+            Spacer()
+            if user.id == model.inbox.me {
+                Text("You").foregroundStyle(.secondary)
+            }
+        }
+        .contentShape(.rect)
     }
 
     private func respond(to request: IncomingFriendRequest, accept: Bool) async {

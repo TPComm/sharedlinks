@@ -36,6 +36,10 @@ final class LinkThread {
             && LinkComment.isValidBody(activeDraft, hasPhoto: editing?.hasPhoto ?? (draftPhoto != nil))
     }
 
+    func visibleComments(in inbox: InboxState) -> [LinkComment] {
+        comments.filter { !inbox.isBlocked($0.person) }
+    }
+
     func load(_ linkID: Int, model: AppModel) async {
         guard !saving else { return }
         guard !loading else { reload = true; return }
@@ -123,8 +127,10 @@ struct CommentThreadView: View {
     @Environment(AppModel.self) private var model
     @Bindable var thread: LinkThread
     let linkID: Int
+    let showPerson: @MainActor (LinkUser) -> Void
 
     var body: some View {
+        let comments = thread.visibleComments(in: model.inbox)
         VStack(alignment: .leading, spacing: 14) {
             Text("Comments").font(.headline)
             if let error = thread.loadError {
@@ -133,12 +139,12 @@ struct CommentThreadView: View {
                     .accessibilityIdentifier("comments.retry")
             } else if !thread.loaded {
                 ProgressView("Loading comments…")
-            } else if thread.comments.isEmpty {
+            } else if comments.isEmpty {
                 Text("No comments yet. Start the conversation.")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .accessibilityIdentifier("comments.empty")
             }
-            ForEach(thread.comments) { comment in
+            ForEach(comments) { comment in
                 bubble(comment)
                     .id("comment.\(comment.id)")
             }
@@ -168,12 +174,26 @@ struct CommentThreadView: View {
 
     private func bubble(_ comment: LinkComment) -> some View {
         let mine = comment.person == model.inbox.me
+        let person = mine ? nil : model.inbox.user(comment.person)
         return HStack(alignment: .bottom, spacing: 8) {
             if mine { Spacer(minLength: 28) }
-            if !mine { AvatarView(user: model.inbox.user(comment.person), size: 28) }
             VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(mine ? "You" : model.inbox.name(of: comment.person)).fontWeight(.semibold)
+                HStack(spacing: 8) {
+                    if let person {
+                        Button { showPerson(person) } label: {
+                            HStack(spacing: 6) {
+                                AvatarView(user: person, size: 28)
+                                Text(person.name).fontWeight(.semibold)
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.tint)
+                        .accessibilityIdentifier("comment.person.\(comment.id)")
+                    } else {
+                        if !mine { AvatarView(user: nil, size: 28) }
+                        Text(mine ? "You" : model.inbox.name(of: comment.person)).fontWeight(.semibold)
+                    }
                     Spacer(minLength: 8)
                     Text("\(LinkFormat.ago(comment.createdAt))\(comment.editedAt == nil ? "" : " · Edited")")
                 }
