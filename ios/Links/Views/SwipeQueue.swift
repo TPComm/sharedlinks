@@ -9,6 +9,7 @@ struct SwipeQueueView: View {
     let queue: SwipeQueue
     @State private var position: Int? = 0
     @State private var commentsLinkID: Int?
+    @State private var messageRecipient: String?
 
     private var current: Int { position ?? 0 }
 
@@ -45,8 +46,18 @@ struct SwipeQueueView: View {
                 Task { await model.setSeen(link, true) }
             }
         }
-        .sheet(isPresented: Binding(get: { commentsLinkID != nil }, set: { if !$0 { commentsLinkID = nil } })) {
-            if let commentsLinkID { SwipeQueueComments(linkID: commentsLinkID) }
+        .sheet(isPresented: Binding(get: { commentsLinkID != nil }, set: { if !$0 { commentsLinkID = nil } }),
+               onDismiss: {
+                   guard let messageRecipient else { return }
+                   self.messageRecipient = nil
+                   model.openDirectChat(with: messageRecipient)
+               }) {
+            if let commentsLinkID {
+                SwipeQueueComments(linkID: commentsLinkID) { person in
+                    messageRecipient = person
+                    self.commentsLinkID = nil
+                }
+            }
         }
     }
 
@@ -183,12 +194,14 @@ private struct SwipeQueueComments: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let linkID: Int
+    let onMessage: @MainActor (String) -> Void
     @State private var thread = LinkThread()
+    @State private var selectedPerson: LinkUser?
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                CommentThreadView(thread: thread, linkID: linkID)
+                CommentThreadView(thread: thread, linkID: linkID) { selectedPerson = $0 }
                     .padding(20)
             }
             .navigationTitle("Comments")
@@ -206,6 +219,7 @@ private struct SwipeQueueComments: View {
                 Task { await thread.load(linkID, model: model) }
             }
         }
+        .personSheet($selectedPerson, onMessage: onMessage)
         .presentationDetents([.medium, .large])
     }
 }

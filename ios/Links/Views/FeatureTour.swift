@@ -6,7 +6,7 @@ import SwiftUI
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
     case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
-    case appIcon, friendRequests
+    case appIcon, friendRequests, personSheet
 
     var id: String { rawValue }
 
@@ -110,6 +110,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .friendRequests:
             Page(symbol: "person.badge.plus", title: "Add & Remove Friends",
                  body: "Go to Profile → People → Add Friend to request existing users by email or share an invite link. Swipe on a friend or open Chat Info to remove them and end your 1-on-1 chat without blocking.",
+                 action: nil)
+        case .personSheet:
+            Page(symbol: "person.crop.circle", title: "Message, Block or Report Someone",
+                 body: "Tap a name in comments, reactions, Seen By or People, or press and hold an Activity row. From there you can open your 1-on-1 chat, block or report someone. They aren't told when you block or report them.",
                  action: nil)
         }
     }

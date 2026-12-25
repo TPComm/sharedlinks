@@ -953,6 +953,50 @@ final class LinksUITests: XCTestCase {
         XCTAssertNotNil(try server.state(as: server.me).link(link.id))
     }
 
+    func testReportingAndBlockingAPersonFromAComment() throws {
+        let api = server!
+        let friendID = try api.state(as: api.friend).me
+        let link = try api.add(uniqueURL(), as: api.me)
+        addTeardownBlock {
+            try? api.unblock(friendID, as: api.me)
+            try? api.delete(link.id, as: api.me)
+        }
+        let comment = try api.addComment(link.id, body: "A comment from Friend", as: api.friend)
+        launch()
+        app.tabBars.buttons["Sent"].tap()
+        waitForRow(link, in: "sent").tap()
+        let page = page(link)
+        XCTAssert(page.waitForExistence(timeout: 5))
+        let person = app.buttons["comment.person.\(comment.id)"]
+        for _ in 0..<4 where !person.isHittable { page.swipeUp() }
+        XCTAssert(person.isHittable)
+        person.tap()
+
+        let report = app.buttons["personSheet.report"]
+        XCTAssert(report.waitForExistence(timeout: 5))
+        report.tap()
+        app.buttons["Harassment or Bullying"].tap()
+        XCTAssert(app.staticTexts["Reported Friend"].waitForExistence(timeout: 5))
+        XCTAssertEqual(try api.comments(link.id, as: api.me).map(\.id), [comment.id])
+        XCTAssertTrue(person.isHittable)
+        person.tap()
+
+        let block = app.buttons["personSheet.block"]
+        XCTAssert(block.waitForExistence(timeout: 5))
+        block.tap()
+        let confirmation = app.alerts["Block Friend?"]
+        XCTAssert(confirmation.buttons["Block and Report"].waitForExistence(timeout: 5))
+        confirmation.buttons["Cancel"].tap()
+        XCTAssertEqual(try api.state(as: api.me).blocked, [])
+        block.tap()
+        confirmation.buttons["Block"].tap()
+
+        XCTAssert(app.staticTexts["comments.empty"].waitForExistence(timeout: 5))
+        try api.eventually("blocked Friend") { try api.state(as: api.me).blocked.contains(friendID) ? true : nil }
+        XCTAssertEqual(try api.comments(link.id, as: api.me).count, 0)
+        XCTAssertEqual(try api.comments(link.id, as: api.friend).map(\.id), [comment.id])
+    }
+
     // MARK: Changes
 
     func testAddingALinkInTheAppSendsIt() throws {

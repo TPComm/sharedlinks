@@ -8,11 +8,16 @@ struct ActivityScreen: View {
     @State private var feed = ActivityFeed()
     @State private var loading = false
     @State private var error: String?
+    @State private var selectedPerson: LinkUser?
+
+    private var visibleItems: [ActivityItem] {
+        feed.items.filter { !model.inbox.isBlocked($0.person) }
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                ForEach(feed.items) { item in
+                ForEach(visibleItems) { item in
                     if let link = model.inbox.links.first(where: { $0.id == item.linkID }) {
                         Button {
                             model.markActivityRead(item)
@@ -38,6 +43,13 @@ struct ActivityScreen: View {
                         .buttonStyle(.plain)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("activity.\(item.kind.rawValue).\(item.linkID)\(item.commentID.map { ".\($0)" } ?? "")")
+                        .contextMenu {
+                            if item.person != model.inbox.me, let person = model.inbox.user(item.person) {
+                                Button("View \(person.name)", systemImage: "person.crop.circle") {
+                                    selectedPerson = person
+                                }
+                            }
+                        }
                     }
                 }
                 if let error {
@@ -59,10 +71,11 @@ struct ActivityScreen: View {
             }
             .navigationDestination(for: ActivityItem.self) { item in
                 LinkDetailView(linkID: item.linkID, destination: item.kind == .comment
-                               ? .comment(item.commentID) : item.kind == .seen ? .seen : .reactions)
+                               ? .comment(item.commentID) : item.kind == .seen ? .seen : .reactions,
+                               onMessage: message)
             }
             .overlay {
-                if !loading && error == nil && !feed.items.contains(where: { item in model.inbox.links.contains { $0.id == item.linkID } }) {
+                if !loading && error == nil && !visibleItems.contains(where: { item in model.inbox.links.contains { $0.id == item.linkID } }) {
                     ContentUnavailableView("No activity yet", systemImage: "bell",
                                            description: Text("Comments, reactions and seen marks from your chats show up here."))
                 }
@@ -76,6 +89,12 @@ struct ActivityScreen: View {
                 Task { await load(.newest) }
             }
         }
+        .personSheet($selectedPerson, onMessage: message)
+    }
+
+    private func message(_ person: String) {
+        dismiss()
+        model.openDirectChat(with: person)
     }
 
     private func action(_ item: ActivityItem) -> String {

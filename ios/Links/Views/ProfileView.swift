@@ -101,7 +101,10 @@ struct ProfileSheet: View {
                 }
                 Section {
                     NavigationLink {
-                        PeopleList().toolbar { doneButton }
+                        PeopleList { person in
+                            close { model.openDirectChat(with: person) }
+                        }
+                        .toolbar { doneButton }
                     } label: {
                         Label("People", systemImage: "person.2")
                     }

@@ -1229,6 +1229,13 @@ final class AppModel {
         }
     }
 
+    func report(person: LinkUser, reason: ReportReason) async {
+        await perform {
+            try await self.client.report(person: person.id, reason: reason)
+            self.toast = "Reported \(person.name)"
+        }
+    }
+
     /// One-way: I stop seeing their links, marks and reactions. They aren't told.
     func block(_ person: LinkUser, alsoReport: Bool) async {
         applyLocally { $0.blocking(person.id) }
@@ -1408,6 +1415,13 @@ final class AppModel {
     }
 
     // MARK: Navigation
+
+    func openDirectChat(with person: String) {
+        guard let direct = inbox.directChat(with: person) else { return }
+        tab = .toWatch
+        queueSource = nil
+        showChat(direct.id)
+    }
 
     /// A chat's lists, from a deep link: the tab showing goes back to its list, off any link page.
     private func showChat(_ id: Int) {
