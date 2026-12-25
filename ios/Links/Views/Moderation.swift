@@ -133,17 +133,19 @@ private struct PersonSheetPresentation: ViewModifier {
     @State private var afterDismiss: (@MainActor () -> Void)?
 
     func body(content: Content) -> some View {
-        content.sheet(item: $person, onDismiss: {
-            let action = afterDismiss
-            afterDismiss = nil
-            action?()
-        }) { person in
-            PersonSheet(person: person) {
-                if let onMessage { onMessage(person.id) }
-                else { model.openDirectChat(with: person.id) }
-            } finish: { action in
-                afterDismiss = action
-                self.person = nil
+        content.background {
+            Color.clear.sheet(item: $person, onDismiss: {
+                let action = afterDismiss
+                afterDismiss = nil
+                action?()
+            }) { person in
+                PersonSheet(person: person) {
+                    if let onMessage { onMessage(person.id) }
+                    else { model.openDirectChat(with: person.id) }
+                } finish: { action in
+                    afterDismiss = action
+                    self.person = nil
+                }
             }
         }
     }

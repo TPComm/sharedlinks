@@ -177,21 +177,21 @@ struct CommentThreadView: View {
         let person = mine ? nil : model.inbox.user(comment.person)
         return HStack(alignment: .bottom, spacing: 8) {
             if mine { Spacer(minLength: 28) }
-            if let person {
-                Button { showPerson(person) } label: { AvatarView(user: person, size: 28) }
-                    .buttonStyle(.plain)
-                    .accessibilityHidden(true)
-            } else if !mine {
-                AvatarView(user: nil, size: 28)
-            }
             VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(spacing: 8) {
                     if let person {
-                        Button { showPerson(person) } label: { Text(person.name).fontWeight(.semibold) }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.tint)
-                            .accessibilityIdentifier("comment.person.\(comment.id)")
+                        Button { showPerson(person) } label: {
+                            HStack(spacing: 6) {
+                                AvatarView(user: person, size: 28)
+                                Text(person.name).fontWeight(.semibold)
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.tint)
+                        .accessibilityIdentifier("comment.person.\(comment.id)")
                     } else {
+                        if !mine { AvatarView(user: nil, size: 28) }
                         Text(mine ? "You" : model.inbox.name(of: comment.person)).fontWeight(.semibold)
                     }
                     Spacer(minLength: 8)

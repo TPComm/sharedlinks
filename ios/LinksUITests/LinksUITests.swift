@@ -1363,7 +1363,7 @@ final class LinksUITests: XCTestCase {
         let sent = waitForRow(link, in: "sent")
         waitFor(sent, labelContaining: "\(emoji) ")
         sent.tap()
-        XCTAssert(page(link).staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(emoji) "))
+        XCTAssert(page(link).buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(emoji) "))
             .firstMatch.waitForExistence(timeout: 5))
     }
 
