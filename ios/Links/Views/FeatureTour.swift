@@ -6,7 +6,7 @@ import SwiftUI
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
     case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
-    case appIcon, friendRequests, personSheet
+    case appIcon, friendRequests, personSheet, clipboardBanner
 
     var id: String { rawValue }
 
@@ -114,6 +114,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .personSheet:
             Page(symbol: "person.crop.circle", title: "Message, Block or Report Someone",
                  body: "Tap a name in comments, reactions, Seen By or People, or press and hold an Activity row. From there you can open your 1-on-1 chat, block or report someone. They aren't told when you block or report them.",
+                 action: nil)
+        case .clipboardBanner:
+            Page(symbol: "doc.on.clipboard", title: "Send Copied Links in One Tap",
+                 body: "Copy a link in another app and open Links to send it to your current chat with one tap. Turn it off any time in Profile → Settings → Copied link banner.",
                  action: nil)
         }
     }
