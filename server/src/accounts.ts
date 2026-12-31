@@ -296,6 +296,12 @@ export class Accounts {
   }
 
   addGroupMembers(groupId: number, ids: string[]) {
+    const added = this.insertGroupMembers(groupId, ids);
+    for (const user of added) ensureDirectChatsFor(this.db, user, groupId);
+    return added;
+  }
+
+  private insertGroupMembers(groupId: number, ids: string[]) {
     const have = (this.db.query("SELECT user_id FROM group_members WHERE group_id = ?").all(groupId) as { user_id: string }[])
       .map((m) => m.user_id);
     const added = [...new Set(ids)].filter((id) => !have.includes(id));
@@ -305,7 +311,6 @@ export class Accounts {
     for (const user of added) {
       this.db.run("INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)", [groupId, user, now()]);
     }
-    for (const user of added) ensureDirectChatsFor(this.db, user, groupId);
     return added;
   }
 
@@ -664,7 +669,17 @@ export class Accounts {
       }
       this.admit(user.id);
       if (wallet) return this.connectDirect(wallet.invited_by, user.id);
-      if (!invite) return null;
+      if (!invite) {
+        const open = this.openInvite(inviteToken);
+        if (!open) return null;
+        try {
+          this.insertGroupMembers(open.group_id, [user.id]);
+          return open.group_id;
+        } catch (e) {
+          if (e instanceof BadRequest) return null;
+          throw e;
+        }
+      }
       const group = invite.invited_by ? this.connectDirect(invite.invited_by, user.id) : null;
       this.useUp(invite, user.id, group);
       console.log(`invite ${invite.id} from ${invite.invited_by ?? "admin"} used by ${user.id}`);
@@ -691,7 +706,7 @@ export class Accounts {
   private useInviteAsMember(userId: string, token: string): number | null {
     const open = this.openInvite(token);
     if (open) {
-      this.addGroupMembers(open.group_id, [userId]);
+      this.insertGroupMembers(open.group_id, [userId]);
       return open.group_id;
     }
     const row = INVITE_TOKEN_RE.test(token)
