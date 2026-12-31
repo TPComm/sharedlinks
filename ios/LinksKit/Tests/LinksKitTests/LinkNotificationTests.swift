@@ -82,6 +82,15 @@ struct LinkNotificationTests {
 
     @Test func registersTheActionsTheAppHandles() {
         #expect(LinkNotification.category == "NEW_LINK")
+        #expect(LinkNotification.nudgeCategory == "NUDGE")
+        #expect(LinkNotification.commentCategory == "COMMENT")
         #expect(Set([LinkNotification.markSeenAction, LinkNotification.commentAction]).count == 2)
+        #expect(LinkNotification.replyAction == "REPLY")
+    }
+
+    @Test(arguments: ["NUDGE", "COMMENT"])
+    func actionablePushesOpenTheirLink(_ category: String) {
+        let info: [AnyHashable: Any] = ["aps": ["category": category], "link_id": 7, "group_id": 5]
+        #expect(LinkNotification.destination(userInfo: info) == .open(linkID: 7))
     }
 }

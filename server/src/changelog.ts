@@ -1,5 +1,11 @@
 export const changelog: { date: string; changes: { title: string; detail: string }[] }[] = [
   {
+    date: "2026-12-31",
+    changes: [
+      { title: "Reply from notifications", detail: "Press and hold a comment notification to reply. On a nudge, choose Mark as Seen or Comment without opening Links." },
+    ],
+  },
+  {
     date: "2026-12-21",
     changes: [
       { title: "Add and remove friends", detail: "In Profile → People → Add Friend, send a friend request to someone who already uses Links by entering their email. When they accept, you’ll get a one-to-one chat. You can also remove a friend without blocking them." },
