@@ -571,7 +571,7 @@ describe("browser landing page", () => {
     const res = await call("/");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(res.data).toContain("Good finds.");
+    expect(res.data).toContain('Every app,<br><em>one inbox.</em>');
     expect(res.data).toContain("New here? Create an account in the app.");
     expect(res.data).toContain("No invite needed.");
     expect(res.data).toContain('href="sharedlinks://inbox"');
@@ -928,6 +928,8 @@ describe("links", () => {
     expect(html).toContain(`property="og:image" content="${link.share_url}/image"`);
     expect(html).toContain('property="og:image:width" content="1"');
     expect(html).toContain('name="twitter:card" content="summary_large_image"');
+    expect(html).toContain('<footer>Shared with you on Links · <a href="/">Get the app</a></footer>');
+    expect(html).toContain("@media (prefers-color-scheme: dark)");
     for (const secret of ["private-note-only", "PetTube", "Two pets", "Riley", friendId]) expect(html).not.toContain(secret);
     const image = await fetch(`${api}/l/${link.token}/image`);
     expect(image.status).toBe(200);
@@ -939,7 +941,9 @@ describe("links", () => {
     for (const bad of ["unknown", "a.b", "a".repeat(65)]) {
       const missing = await fetch(`${api}/l/${bad}`);
       expect(missing.status).toBe(404);
-      expect(await missing.text()).not.toContain('property="og:image"');
+      const unavailable = await missing.text();
+      expect(unavailable).not.toContain('property="og:image"');
+      expect(unavailable).not.toContain("Shared with you on Links");
       expect((await fetch(`${api}/l/${bad}/image`)).status).toBe(404);
     }
     await call(`/api/links/${link.id}`, { method: "DELETE", token });
@@ -2182,16 +2186,26 @@ describe("universal links", () => {
         expect(webPage).toContain(">Open the link</a>");
         expect(webPage).not.toContain("Watch on");
       }
-      app.db.run("UPDATE links SET platform = 'tiktok', title = NULL WHERE id = ?", [link.id]);
+      app.db.run("UPDATE links SET platform = 'tiktok', url = ?, title = NULL WHERE id = ?", ["https://www.tiktok.com/@/video/7506136711311772958", link.id]);
       const page = await (await fetch(server.url.origin + `/l/${link.token}`)).text();
       expect(page).toContain(`app-id=6700000000, app-argument=${link.share_url}`);
       expect(page).toContain("A TikTok shared on Links");
       expect(page).toContain("Watch on TikTok");
       expect(page).not.toContain("Private Sender");
-      expect(page).not.toContain("apps.apple.com");
-      for (const [platform, title] of [["instagram", "An Instagram shared on Links"], ["x", "An X shared on Links"], ["youtube", "A YouTube shared on Links"]]) {
-        app.db.run("UPDATE links SET platform = ?, title = NULL WHERE id = ?", [platform, link.id]);
-        expect(await (await fetch(server.url.origin + `/l/${link.token}`)).text()).toContain(`<title>${title}</title>`);
+      expect(page).toContain('<footer>Shared with you on Links · <a href="https://apps.apple.com/app/id6700000000">Get the app</a></footer>');
+      for (const [platform, title, url, cta] of [
+        ["instagram", "An Instagram shared on Links", "https://www.instagram.com/p/post123", "Open on Instagram"],
+        ["instagram", "An Instagram shared on Links", "https://www.instagram.com/reel/reel123", "Watch on Instagram"],
+        ["x", "An X shared on Links", "https://x.com/example/status/123", "Open on X"],
+        ["reddit", "A Reddit shared on Links", "https://www.reddit.com/r/recipes/comments/recipe", "Open on Reddit"],
+        ["facebook", "A Facebook shared on Links", "https://www.facebook.com/example/posts/123", "Open on Facebook"],
+        ["youtube", "A YouTube shared on Links", "https://www.youtube.com/@example", "Open on YouTube"],
+        ["youtube", "A YouTube shared on Links", "https://www.youtube.com/watch?v=abc", "Watch on YouTube"],
+      ]) {
+        app.db.run("UPDATE links SET platform = ?, title = NULL, url = ? WHERE id = ?", [platform, url, link.id]);
+        const current = await (await fetch(server.url.origin + `/l/${link.token}`)).text();
+        expect(current).toContain(`<title>${title}</title>`);
+        expect(current).toContain(`href="${url}">${cta}</a>`);
       }
     } finally {
       server.stop(true);
