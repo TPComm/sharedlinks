@@ -280,7 +280,7 @@ also pass these variables to `deploy/setup.sh`. Set a value to `1` to turn the f
 | Upload profile or comment photos | 10 minutes | 30 | 60 |
 | File reports | 1 hour | 20 | 40 |
 | Create or accept invites, create or rotate chat invite links, send friend requests, reset Wallet invites | 10 minutes | 30 | 60 |
-| Sign in (authorize, callback, and token exchange share one limit) | 10 minutes | — | 30 |
+| Sign-in token exchange | 10 minutes | — | 30 |
 
 Photo comments count toward both comment and photo limits. Requests over a limit receive HTTP
 `429` with `Retry-After` in seconds. Read, sync and Swipe Through requests aren't limited.

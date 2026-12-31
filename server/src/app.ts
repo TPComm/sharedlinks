@@ -739,7 +739,6 @@ export function createApp(config: Config, opts: AppOptions = {}) {
   }
 
   const pub = { public: true };
-  const signIn = { ...pub, limits: ["signIn"] as const };
   const inviteWrite = { limits: ["invites"] as const };
   type WithId = Request & { params: { id: string } };
 
@@ -782,12 +781,12 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       GET: route((req) => {
         const q = new URL(req.url).searchParams;
         return redirect(accounts.authorizeUrl(q.get("code_challenge") ?? "", q.get("state") ?? "", q.get("screen_hint")));
-      }, signIn),
+      }, pub),
     },
     // 2. AuthKit redirects here (an https URL WorkOS accepts in production); bounce the code to
     //    the app's URL scheme, which ASWebAuthenticationSession is listening for.
     "/auth/callback": {
-      GET: route((req) => redirect(`${config.appScheme}://auth/callback${new URL(req.url).search}`), signIn),
+      GET: route((req) => redirect(`${config.appScheme}://auth/callback${new URL(req.url).search}`), pub),
     },
     // 3. The app sends the code and its PKCE verifier; we exchange them and start a session.
     "/api/auth/token": {
@@ -797,7 +796,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
                                           req.headers.get("user-agent") ?? "", String(data.invite ?? ""));
         if (signed.group_id !== null) push.badges([signed.user.id]);
         return json(signed);
-      }, signIn),
+      }, { ...pub, limits: ["signIn"] }),
     },
     "/api/auth/logout": {
       POST: route((req) => {

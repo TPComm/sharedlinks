@@ -6,7 +6,7 @@ import { PNG, stubServer, tempDir } from "./unit/helpers.ts";
 async function withServer(multiplier: string, run: (context: ReturnType<typeof startServer>) => Promise<void>, host = "127.0.0.1") {
   const dir = tempDir();
   const context = startServer({
-    ...configFromEnv({ HOST: host, PORT: "0", DATA_DIR: dir.dir, RATE_LIMIT_MULTIPLIER: multiplier }),
+    ...configFromEnv({ HOST: host, PORT: "0", DATA_DIR: dir.dir, RATE_LIMIT_MULTIPLIER: multiplier, WORKOS_CLIENT_ID: "client_TEST" }),
     allowPrivateNetwork: true,
     logRequests: false,
     previewBackfillMs: 0,
@@ -98,20 +98,25 @@ test("invite writes share a quota and reports have a separate one-hour quota", a
   });
 });
 
-test("sign-in shares an IP quota and ignores invalid forwarded addresses", async () => {
+test("sign-in token exchange uses an IP quota and ignores invalid forwarded addresses", async () => {
   await withServer("0.05", async ({ server }) => {
-    expect((await client(server.port)("/auth/callback")).status).toBe(302);
+    const direct = client(server.port);
+    const authorize = `/auth/authorize?code_challenge=${"v".repeat(43)}`;
+    expect((await direct(authorize)).status).toBe(302);
+    expect((await direct("/auth/callback")).status).toBe(302);
+    expect((await direct("/api/auth/token", "{}")).status).toBe(400);
     const request = client(server.port, undefined, "192.0.2.1, invalid");
-    await expectLimited(await request("/auth/authorize"));
     await expectLimited(await request("/api/auth/token", "{}"));
-    expect((await client(server.port, undefined, "192.0.2.2")("/auth/callback")).status).toBe(302);
+    expect((await direct(authorize)).status).toBe(302);
+    expect((await direct("/auth/callback")).status).toBe(302);
+    expect((await client(server.port, undefined, "192.0.2.2")("/api/auth/token", "{}")).status).toBe(400);
   });
 });
 
 test("a publicly bound server uses the socket address, not forwarded headers", async () => {
   await withServer("0.05", async ({ server }) => {
-    expect((await client(server.port, undefined, "192.0.2.1")("/auth/callback")).status).toBe(302);
-    await expectLimited(await client(server.port, undefined, "192.0.2.2")("/auth/callback"));
+    expect((await client(server.port, undefined, "192.0.2.1")("/api/auth/token", "{}")).status).toBe(400);
+    await expectLimited(await client(server.port, undefined, "192.0.2.2")("/api/auth/token", "{}"));
   }, "0.0.0.0");
 });
 
@@ -119,7 +124,7 @@ test("RATE_LIMIT_MULTIPLIER=0 disables both public and authenticated limits", as
   await withServer("0", async ({ app, server }) => {
     const request = client(server.port, app.accounts.mintSession("sam@example.test"));
     for (let i = 0; i < 31; i++) {
-      expect((await request("/auth/callback")).status).toBe(302);
+      expect((await request("/api/auth/token", "{}")).status).toBe(400);
       expect((await request("/api/wallet/invite-pass/reset", "{}")).status).toBe(200);
     }
   });
