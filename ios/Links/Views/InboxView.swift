@@ -188,7 +188,16 @@ private struct LinkList: View {
         let links = queue?.links ?? model.inbox.links(for: filter, in: chat, matching: query,
                                                       senderID: filters?.senderID,
                                                       sharedDuring: filters?.date.range(at: date, calendar: calendar))
+        let changes = search == nil ? chat.map { model.inbox.iconChanges(in: $0) } ?? [] : []
         return List {
+            if !changes.isEmpty {
+                Section {
+                    ForEach(changes) { event in
+                        GroupIconNotice(event: event)
+                            .listRowSeparator(.hidden)
+                    }
+                }
+            }
             Section {
                 if filter == .watched && query.isEmpty,
                    !model.inbox.throwbacks(in: model.chat, now: date, minimumAge: ThrowbackCard.minimumAge).isEmpty {
@@ -198,6 +207,9 @@ private struct LinkList: View {
                 }
                 ForEach(links) { link in
                     LinkRow(link: link, tab: tab)
+                }
+                if links.isEmpty && !changes.isEmpty {
+                    emptyState.listRowSeparator(.hidden)
                 }
             } header: {
                 if let search {
@@ -215,7 +227,7 @@ private struct LinkList: View {
         .animation(.default, value: links.map(\.id))
         .refreshable { await model.refresh() }
         .overlay {
-            if links.isEmpty { emptyState }
+            if links.isEmpty && changes.isEmpty { emptyState }
         }
         .sheet(isPresented: $inviting, onDismiss: { model.showTourIfNeeded() }) {
             InviteSheet()

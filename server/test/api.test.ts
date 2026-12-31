@@ -886,7 +886,7 @@ describe("links", () => {
     const db = new Database(join(dataDir, "links.db"), { readonly: true });
     const { sql } = db.query("SELECT sql FROM sqlite_master WHERE name = 'links'").get() as { sql: string };
     expect(sql).toContain("AUTOINCREMENT");
-    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(27);
+    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(28);
     db.close();
     const { data } = await call("/api/state", { token });
     expect(data.links.map((l: any) => l.url)).toContain("https://de.wikipedia.org/wiki/M%C3%BCnchen");
@@ -1538,6 +1538,68 @@ describe("group chats", () => {
     expect(view.groups).toHaveLength(2);
     expect(view.users.map((u: any) => u.id).sort()).toEqual([annId, boId, user.id].sort());
     expect(view.links).toEqual([]);
+  });
+
+  test("members can set, change and remove a group icon, recording only actual changes", async () => {
+    const make = (body: object) => call("/api/groups", { token: ann, body });
+    const made = await make({ name: "Icon test", members: [boId] });
+    expect(made.status).toBe(201);
+    expect(made.data.group.icon).toBeNull();
+    const { id } = made.data.group;
+    const query = `?group_id=${id}`;
+    expect(await state(ann, query)).toMatchObject({ group_events: [], links: [] });
+    const patch = (body: object, token = bo, group = id) =>
+      call(`/api/groups/${group}`, { method: "PATCH", token, body });
+    const direct = (await state(bo)).groups.find((g: any) => g.direct && g.members.includes(annId));
+    expect((await patch({ icon: "🔥" }, bo, direct.id)).status).toBe(400);
+    expect((await patch({ icon: null }, bo, direct.id)).status).toBe(400);
+    expect((await patch({ icon: "🔥" }, cy)).status).toBe(404);
+    for (const icon of ["a", "🔥🔥", "🔥\n", 123]) {
+      expect((await patch({ icon, name: "Should not rename" })).status).toBe(400);
+      expect((await make({ icon })).status).toBe(400);
+    }
+    expect((await patch({ icon: "🧑🏽‍🚀" })).data.group).toMatchObject({ icon: "🧑🏽‍🚀", name: "Icon test" });
+    expect((await patch({ icon: "🔥" }, ann)).data.group.icon).toBe("🔥");
+    expect((await patch({ icon: "🔥" })).status).toBe(200);
+    expect((await state(bo)).groups.find((g: any) => g.id === id).icon).toBe("🔥");
+    expect((await patch({ icon: null })).data.group.icon).toBeNull();
+    expect((await patch({ icon: "" })).status).toBe(200);
+    expect((await state(ann, query)).group_events).toEqual([
+      expect.objectContaining({ group_id: id, actor: boId, kind: "icon", value: null, created_at: expect.any(Number) }),
+      expect.objectContaining({ group_id: id, actor: annId, kind: "icon", value: "🔥" }),
+      expect.objectContaining({ group_id: id, actor: boId, kind: "icon", value: "🧑🏽‍🚀" }),
+    ]);
+  });
+
+  test("state scopes icon notices to chats I belong to and leaves out blocked actors", async () => {
+    const make = async (members: string[], icon: string) => {
+      const result = await call("/api/groups", { token: ann, body: { members, icon } });
+      expect(result.status).toBe(201);
+      expect(result.data.group.icon).toBe(icon);
+      return result.data.group.id;
+    };
+    const chat = await make([boId], "🎬");
+    const other = await make([boId], "🎮");
+    const secret = await make([cyId], "🎵");
+    const patch = await call(`/api/groups/${chat}`, { method: "PATCH", token: bo, body: { icon: "" } });
+    expect(patch.data.group.icon).toBeNull();
+    expect((await state(bo)).group_events.map((event: any) => event.group_id)).toEqual(expect.arrayContaining([chat, other]));
+    expect((await state(bo)).group_events.map((event: any) => event.group_id)).not.toContain(secret);
+    expect((await call(`/api/state?group_id=${secret}`, { token: bo })).status).toBe(404);
+    const query = `?group_id=${chat}`;
+    expect((await state(bo, query)).group_events).toEqual([
+      expect.objectContaining({ group_id: chat, actor: boId, value: null }),
+      expect.objectContaining({ group_id: chat, actor: annId, value: "🎬" }),
+    ]);
+    const db = new Database(join(dataDir, "links.db"));
+    try {
+      db.run("INSERT INTO blocks (blocker, blocked, created_at) VALUES (?, ?, 0)", [boId, annId]);
+      expect((await state(bo, query)).group_events).toEqual([expect.objectContaining({ actor: boId })]);
+      expect((await state(ann, query)).group_events).toHaveLength(2);
+    } finally {
+      db.run("DELETE FROM blocks WHERE blocker = ? AND blocked = ?", [boId, annId]);
+      db.close();
+    }
   });
 
   test("mute settings are per member, expire, and validate without renaming the chat", async () => {

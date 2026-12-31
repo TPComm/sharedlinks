@@ -160,6 +160,11 @@ public struct APIClient: Sendable {
         return r.group
     }
 
+    public func setGroupIcon(_ id: Int, to icon: String?) async throws -> LinkGroup {
+        let r: GroupEnvelope = try await send("PATCH", "api/groups/\(id)", json: ["icon": icon as Any? ?? NSNull()])
+        return r.group
+    }
+
     public func setGroupMuted(_ id: Int, muted: Bool, until: Date? = nil) async throws -> LinkGroup {
         var body: [String: Any] = ["muted": muted]
         if muted, let until { body["muted_until"] = until.timeIntervalSince1970 }
