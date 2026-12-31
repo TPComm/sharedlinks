@@ -1078,14 +1078,18 @@ final class AppModel {
         }
         isSendingClipboardLink = true
         defer { isSendingClipboardLink = false }
-        clipboardBanner.markHandled(changeCount: changeCount)
         let address = ClipboardBanner.extractWebURL(url: pasteboard.url, string: nil)
             ?? ClipboardBanner.extractWebURL(url: nil, string: pasteboard.string)
         guard pasteboard.changeCount == changeCount else {
             checkClipboardForLink()
             return
         }
-        if let address { await add(address, groupID: target.id) }
+        if let address {
+            clipboardBanner.markHandled(changeCount: changeCount)
+            await add(address, groupID: target.id)
+        } else {
+            errorMessage = "Couldn’t read the link from your clipboard. Allow pasting in Settings to send copied links in one tap."
+        }
     }
 
     func dismissClipboardBanner() {
