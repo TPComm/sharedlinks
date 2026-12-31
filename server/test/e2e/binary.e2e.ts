@@ -129,6 +129,24 @@ const printed = (server: Server, stream: "stdout" | "stderr", text: string) =>
 
 const linkIn = (state: any, id: number) => state.links.find((l: any) => l.id === id);
 
+e2e("an enabled build floor rejects old clients before authentication", async () => {
+  const server = await startServer("minimum build", binary, {
+    cwd, env: env({ DATA_DIR: join(tmp, "minimum-build"), MIN_BUILD: "25" }),
+  });
+  try {
+    const me = `${server.url}/api/me`;
+    const old = await fetch(me, { headers: { "X-Links-Build": "24" } });
+    expect(old.status).toBe(426);
+    expect(await old.json()).toEqual({
+      error: "Update Links to continue.", code: "update_required", minBuild: 25, storeUrl: null,
+    });
+    expect((await fetch(me, { headers: { "X-Links-Build": "25" } })).status).toBe(401);
+    expect((await fetch(`${server.url}/healthz`)).status).toBe(200);
+  } finally {
+    await server.stop();
+  }
+});
+
 e2e("backup keeps photos named by retained snapshots", async () => {
   const dataDir = join(tmp, "retained-photos");
   const minted = await cli(dataDir, "mint-session", "photos@example.com", "Photos");
@@ -482,8 +500,9 @@ describe("a day with Links", () => {
   });
 
   e2e("logs one line per request, except inbox polling", async () => {
-    await printed(server, "stdout", "POST /api/links 201\n");
-    await printed(server, "stdout", "POST /api/auth/token 400\n");
+    await until("request logs to include durations", () =>
+      /^POST \/api\/links 201 \d+ms$/m.test(server.stdout) &&
+      /^POST \/api\/auth\/token 400 \d+ms$/m.test(server.stdout), 5000, server);
     expect(server.stdout).not.toContain("/api/state");
   });
 
@@ -631,7 +650,7 @@ describe("a day with Links", () => {
     const snapshot = new Database(file, { readonly: true });
     try {
       expect(snapshot.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
-      expect(snapshot.query("PRAGMA user_version").get()).toEqual({ user_version: 26 });
+      expect(snapshot.query("PRAGMA user_version").get()).toEqual({ user_version: 27 });
       expect(snapshot.query("SELECT id, url FROM links ORDER BY id").all())
         .toEqual(live.links.map((l: any) => ({ id: l.id, url: l.url })).sort((a: any, b: any) => a.id - b.id));
       expect(snapshot.query("SELECT name FROM users WHERE id = ?").get(alice.id)).toEqual({ name: "Ally A" });
@@ -722,10 +741,10 @@ describe("upgrading a database from the web-app days (v0)", () => {
     if (server?.running) await server.stop();
   });
 
-  e2e("migrates to user_version 26 and keeps the history under legacy people", async () => {
+  e2e("migrates to user_version 27 and keeps the history under legacy people", async () => {
     const db = new Database(join(dataDir, "links.db"), { readonly: true });
     try {
-      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 26 });
+      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 27 });
       expect((db.query("SELECT sql FROM sqlite_master WHERE name = 'links'").get() as { sql: string }).sql).toContain("AUTOINCREMENT");
       expect(db.query("SELECT name FROM sqlite_master WHERE name = 'people'").get()).toBeNull();
     } finally {

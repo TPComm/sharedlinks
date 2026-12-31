@@ -2,13 +2,16 @@ import Foundation
 
 public enum APIError: LocalizedError, Sendable, Equatable {
     case signedOut
+    case updateRequired(storeURL: URL?)
     case server(String)
+    case friendRequestNotPending(String)
     case offline
 
     public var errorDescription: String? {
         switch self {
         case .signedOut: "Sign in to Links to continue."
-        case .server(let message): message
+        case .updateRequired: "Update Links to continue."
+        case .server(let message), .friendRequestNotPending(let message): message
         case .offline: "Can't reach Links right now."
         }
     }
@@ -19,12 +22,15 @@ public enum APIError: LocalizedError, Sendable, Equatable {
 public struct APIClient: Sendable {
     public var baseURL: URL
     public var token: String?
+    public var buildNumber: String?
+    public var onUpdateRequired: (@MainActor @Sendable (URL?) -> Void)?
     var session: URLSession
 
     public init(baseURL: URL = LinksConfig.serverURL, token: String? = SessionStore.token,
-                session: URLSession = .shared) {
+                buildNumber: String? = LinksConfig.buildNumber, session: URLSession = .shared) {
         self.baseURL = baseURL
         self.token = token
+        self.buildNumber = buildNumber
         self.session = session
     }
 
@@ -105,7 +111,7 @@ public struct APIClient: Sendable {
         upload.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
         upload.httpBody = jpeg
         let (data, response) = try await perform(upload)
-        try check(response, data)
+        try await check(response, data)
         return try Self.decoder.decode(MeResponse.self, from: data)
     }
 
@@ -129,7 +135,7 @@ public struct APIClient: Sendable {
         if let groupID { components.queryItems?.append(URLQueryItem(name: "group_id", value: String(groupID))) }
         req.url = components.url
         let (data, response) = try await perform(req)
-        try check(response, data)
+        try await check(response, data)
         return try Self.decoder.decode(Wrapped.self, from: data)
     }
 
@@ -223,7 +229,7 @@ public struct APIClient: Sendable {
         components.queryItems = items
         request.url = components.url
         let (data, response) = try await perform(request)
-        try check(response, data)
+        try await check(response, data)
         return try Self.decoder.decode(ActivityPage.self, from: data)
     }
 
@@ -249,7 +255,7 @@ public struct APIClient: Sendable {
         payload.append(Data("\r\n--\(boundary)--\r\n".utf8))
         upload.httpBody = payload
         let (data, response) = try await perform(upload)
-        try check(response, data)
+        try await check(response, data)
         return try Self.decoder.decode(Envelope.self, from: data).comment
     }
 
@@ -258,7 +264,7 @@ public struct APIClient: Sendable {
         download.setValue("image/jpeg, image/png", forHTTPHeaderField: "Accept")
         download.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, response) = try await perform(download)
-        try check(response, data)
+        try await check(response, data)
         return data
     }
 
@@ -339,13 +345,13 @@ public struct APIClient: Sendable {
         var req = request("GET", "api/wallet/invite-pass")
         req.setValue("application/vnd.apple.pkpass, application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await perform(req)
-        try check(response, data)
+        try await check(response, data)
         return data
     }
 
     public func resetWalletInvitePass() async throws {
         let (data, response) = try await perform(request("POST", "api/wallet/invite-pass/reset"))
-        try check(response, data)
+        try await check(response, data)
     }
 
     /// An invite link opened while signed in: joins the chat it's for and returns it, or nil when
@@ -362,6 +368,45 @@ public struct APIClient: Sendable {
         return r.invites
     }
 
+    // MARK: Friends & friend requests
+
+    public func friendRequests() async throws -> FriendRequests {
+        try await send("GET", "api/friend-requests")
+    }
+
+    public func sendFriendRequest(email: String) async throws -> OutgoingFriendRequest {
+        let r: FriendRequestEnvelope = try await send("POST", "api/friend-requests", json: ["email": email])
+        return r.request
+    }
+
+    public func acceptFriendRequest(_ id: Int) async throws -> AcceptFriendRequestResult {
+        try await sendFriendRequestAction("POST", id, action: "accept")
+    }
+
+    public func declineFriendRequest(_ id: Int) async throws -> FriendRequests {
+        try await sendFriendRequestAction("POST", id, action: "decline")
+    }
+
+    public func cancelFriendRequest(_ id: Int) async throws -> FriendRequests {
+        try await sendFriendRequestAction("DELETE", id)
+    }
+
+    private func sendFriendRequestAction<T: Decodable>(_ method: String, _ id: Int, action: String? = nil) async throws -> T {
+        let (data, response) = try await perform(request(method, "api/friend-requests/\(id)", component: action))
+        if (response as? HTTPURLResponse)?.statusCode == 404 {
+            let message = (try? Self.decoder.decode(ErrorBody.self, from: data))?.error
+            throw APIError.friendRequestNotPending(message ?? "Something went wrong (404).")
+        }
+        try await check(response, data)
+        return try Self.decoder.decode(T.self, from: data)
+    }
+
+    /// Ends the 1-on-1 direct chat for both sides without blocking or leaving shared groups.
+    public func removeFriend(_ userID: String) async throws {
+        let (data, response) = try await perform(request("DELETE", "api/friends", component: userID))
+        try await check(response, data)
+    }
+
     public func thumbnail(_ link: SharedLink) async throws -> Data {
         guard let path = link.thumb else { throw APIError.server("No thumbnail.") }
         return try await thumbnail(path: path).data
@@ -370,7 +415,7 @@ public struct APIClient: Sendable {
     /// A thumbnail by its path on the server (`SharedLink.thumb`, or a new-link push's `thumb`).
     public func thumbnail(path: String) async throws -> (data: Data, type: String?) {
         let (data, response) = try await perform(request("GET", String(path.drop(while: { $0 == "/" }))))
-        try check(response, data)
+        try await check(response, data)
         return (data, (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"))
     }
 
@@ -380,7 +425,9 @@ public struct APIClient: Sendable {
     struct BlockedEnvelope: Decodable { var blocked: [String] }
     struct InviteEnvelope: Decodable { var invite: Invite }
     struct InvitesEnvelope: Decodable { var invites: [Invite] }
+    struct FriendRequestEnvelope: Decodable { var request: OutgoingFriendRequest }
     struct ErrorBody: Decodable { var error: String }
+    struct UpdateBody: Decodable { var storeUrl: String? }
 
     /// `component` is one more path segment, escaped (an id with a "/" in it stays one segment).
     func request(_ method: String, _ path: String, component: String? = nil, json: [String: Any]? = nil) -> URLRequest {
@@ -391,6 +438,7 @@ public struct APIClient: Sendable {
         req.timeoutInterval = 20
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let buildNumber, !buildNumber.isEmpty { req.setValue(buildNumber, forHTTPHeaderField: "X-Links-Build") }
         if let json {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try? JSONSerialization.data(withJSONObject: json)
@@ -401,7 +449,7 @@ public struct APIClient: Sendable {
     func send<T: Decodable>(_ method: String, _ path: String, component: String? = nil,
                             json: [String: Any]? = nil) async throws -> T {
         let (data, response) = try await perform(request(method, path, component: component, json: json))
-        try check(response, data)
+        try await check(response, data)
         return try Self.decoder.decode(T.self, from: data)
     }
 
@@ -413,8 +461,14 @@ public struct APIClient: Sendable {
         }
     }
 
-    func check(_ response: URLResponse, _ data: Data) throws {
+    func check(_ response: URLResponse, _ data: Data) async throws {
         guard let http = response as? HTTPURLResponse else { throw APIError.offline }
+        if http.statusCode == 426 {
+            let body = try? Self.decoder.decode(UpdateBody.self, from: data)
+            let storeURL = body?.storeUrl.flatMap(URL.init(string:))
+            await onUpdateRequired?(storeURL)
+            throw APIError.updateRequired(storeURL: storeURL)
+        }
         if http.statusCode == 401 { throw APIError.signedOut }
         guard (200..<300).contains(http.statusCode) else {
             let message = (try? Self.decoder.decode(ErrorBody.self, from: data))?.error

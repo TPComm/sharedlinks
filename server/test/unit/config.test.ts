@@ -14,6 +14,9 @@ describe("configFromEnv", () => {
       workosClientId: "",
       workosApiKey: "",
       workosApi: "https://api.workos.com",
+      allowOpenSignup: true,
+      allowChatInviteLinks: true,
+      allowCommentPhotos: true,
       legacyAllowedEmails: [],
       allowPrivateNetwork: false,
       logRequests: true,
@@ -22,12 +25,33 @@ describe("configFromEnv", () => {
       catchupIntervalMs: 60000,
       appleAppIds: [],
       appStoreId: "",
+      minBuild: 0,
       apnsTeamId: "",
       apnsTopic: "",
       apnsKey: null,
       apnsHosts: { production: "https://api.push.apple.com", sandbox: "https://api.sandbox.push.apple.com" },
       walletPass: null,
     });
+  });
+
+  test("MIN_BUILD accepts only non-negative safe integers", () => {
+    expect(configFromEnv({ MIN_BUILD: " 25 " }).minBuild).toBe(25);
+    for (const value of ["", "-1", "2.5", "2e1", "0x20", "invalid", "9007199254740992"]) {
+      expect(configFromEnv({ MIN_BUILD: value }).minBuild).toBe(0);
+    }
+  });
+
+  test.each([
+    ["0", false],
+    ["false", false],
+    ["FaLsE", false],
+    ["1", true],
+    ["true", true],
+    ["", true],
+  ])("kill switch setting %p allows features: %p", (value, allowed) => {
+    expect(configFromEnv({
+      ALLOW_OPEN_SIGNUP: value, ALLOW_CHAT_INVITE_LINKS: value, ALLOW_COMMENT_PHOTOS: value,
+    })).toMatchObject({ allowOpenSignup: allowed, allowChatInviteLinks: allowed, allowCommentPhotos: allowed });
   });
 
   test("APNs key: one for both environments, only with both its id and file", () => {

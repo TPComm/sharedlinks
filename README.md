@@ -24,6 +24,11 @@ Sign-in is [WorkOS AuthKit](https://workos.com/docs/authkit). Anyone can create 
 If a send fails, Links saves the URL, note and chat on this device. Open **Profile → Drafts**
 to retry, or swipe left to delete a draft. Drafts never send automatically.
 
+Links open in their own apps when available, or in the in-app browser otherwise. To let iOS
+open links as usual, choose **Default browser** under **Profile → Settings → Open links in**.
+In **Profile → Settings → App Icon**, choose the pink-and-yellow **Colorful** icon, or switch
+back to the grey-and-green **Default** icon.
+
 An invite starts a private one-to-one chat with the inviter. Once a friend joins, you can add
 them to an ordinary group or start a new group with them; people who share a group also get
 one-to-one chats. Everyone is a legacy chat: its existing members can still use it, but nobody
@@ -89,8 +94,9 @@ Wallet. Resetting the code leaves existing chats alone.
 
 ## Feature tours
 
-New features appear once per device after the welcome tour, and can be replayed from
-**Profile → What's New**. To add one, add a stable case to `FeatureTour` in
+New features appear once per device. Finishing or skipping the welcome tour for the first time
+marks the existing ones seen, so new people only get later additions; all of them can be replayed
+from **Profile → What's New**. To add one, add a stable case to `FeatureTour` in
 `ios/Links/Views/FeatureTour.swift`, supply its page content and optional action, and add an
 assertion to `ios/LinksUITests/FeatureTourUITests.swift`. Case order is presentation order;
 never rename a shipped case's id. `FeatureTours` in LinksKit keeps seen ids in App Group defaults.
@@ -249,6 +255,16 @@ A build that doesn't come up healthy is rolled back automatically; the last good
 `links-server.prev`. Re-running `setup.sh` only changes the settings you pass. The OS and Caddy patch themselves; Bun's
 runtime is inside the binary, so run `bun upgrade && deploy/deploy.sh …` about once a month.
 
+**Server kill switches:** all three features are on by default. Set the corresponding variable to
+`0` or `false` (case-insensitive) in `/etc/links/links.env` and restart `links.service`. You can
+also pass these variables to `deploy/setup.sh`. Set a value to `1` to turn the feature back on.
+
+| Variable | When off |
+| --- | --- |
+| `ALLOW_OPEN_SIGNUP` | New users need a valid personal or Wallet invite. Existing members can still sign in. |
+| `ALLOW_CHAT_INVITE_LINKS` | Reusable chat invite links can't be created, rotated, or opened, but chat members can still delete existing links. Links that aren't deleted work again when re-enabled. Personal and Wallet invites are unaffected. |
+| `ALLOW_COMMENT_PHOTOS` | New photo comments are refused. Text comments and existing photos still work. |
+
 Daily Catch-Up is off by default. `GET /api/me` includes `notifications.catchup`: `null` or
 `{"time":"08:00","timeZone":"Australia/Sydney"}`. PATCH the same shape inside `notifications`
 to enable/change it, or `catchup: null` to disable; omitted fields stay unchanged. Times are 24-hour
@@ -338,7 +354,8 @@ editing it there, export it (Share → Export, without "Export for sharing exter
 
 **Grafana alerts:** `deploy/grafana/links-alerts.json` defines the "links-prod" rule group in the
 Links folder: **Links site down** (`links` or `caddy` unit not active for 3m, or the host stops
-sending metrics), **Links 5xx spike** (5 or more 5xx request lines in 5m), **Links disk filling
+sending metrics), **Links 5xx spike** (5 or more 5xx request lines in 5m), **Links user report**
+(at least one user report in 5m; review with `links-server reports`), **Links disk filling
 up** (under 15% free on `/` for 10m), **Links backup stalled** (no `backed up to` line from
 `links-backup` in 26h, so the daily backup stopped running or kept failing), **Links push
 notifications failing** (3 or more push failure log lines in 15m for 5m, so a one-off 429 rate
@@ -423,6 +440,18 @@ the legacy people approved for your account.
 
 API endpoints except sign-in need `Authorization: Bearer <session token>`; pages marked public do not.
 
+The iOS app sends its integer build number (`CFBundleVersion`) as `X-Links-Build`. Set the
+server's `MIN_BUILD` environment variable (also accepted by `deploy/setup.sh`) to require a
+minimum build. Leave it unset or set it to `0` to disable the check. Enable it only after the
+required build is available from the App Store.
+
+When enabled, `/api/*` requests with a missing, invalid or older build get HTTP 426 before sign-in
+is checked: `{ "error": "Update Links to continue.", "code": "update_required",
+"minBuild": 25, "storeUrl": "https://apps.apple.com/app/id123456789" }`. The actual build number
+and App Store URL depend on `MIN_BUILD` and `APP_STORE_ID`; `storeUrl` is null without an ID.
+Non-API pages are unaffected, and authenticated clients can always revoke a session with
+`POST /api/auth/logout`.
+
 | Method | Path | Body / notes |
 | --- | --- | --- |
 | GET | `/api/wrapped` | `?start=<unix seconds>&end=<unix seconds>[&group_id=<id>]` → `{start, end, received, sent, watched, top_sender, top_platform, most_reacted}`; integer half-open range shorter than 367 days to allow local leap years with offset changes, current visible chats only; top fields null without qualifying shares, `most_reacted` contains link fields with `sender_name` and a numeric `reactions` count; 400 for invalid dates, 404 for a chat you aren't in |
@@ -431,7 +460,7 @@ API endpoints except sign-in need `Authorization: Bearer <session token>`; pages
 | GET | `/share-sheet.webp`, `/queue-widget.webp`, `/link-reactions.webp` | public cropped iPhone screenshots with fictional sample data, embedded in the server binary for the landing page |
 | GET | `/auth/authorize` | `?code_challenge=&state=[&screen_hint=sign-up]` → redirects to AuthKit |
 | GET | `/auth/callback` | AuthKit's redirect; bounces to `sharedlinks://auth/callback?code=…` |
-| POST | `/api/auth/token` | `{code, code_verifier, invite?}` → `{token, user, claimable, group_id}`; new accounts start without chats unless they redeem a personal or Wallet invite via its link token. `group_id` is the chat they joined through the invite (null without one) |
+| POST | `/api/auth/token` | `{code, code_verifier, invite?}` → `{token, user, claimable, group_id}`; new accounts start without chats unless they redeem a personal or Wallet invite via its link token. `group_id` is the chat they joined through the invite (null without one). With open sign-up disabled, new users without a valid personal or Wallet invite get 403 |
 | POST | `/api/auth/logout` | ends this session (and removes its device tokens) |
 | POST | `/api/devices` | `{token, env}`: this session's APNs device token (hex), `env` is `sandbox` or `production` → `{ok, push}` (`push`: whether the server sends any). Registering a token again moves it to this session |
 | DELETE | `/api/devices/:token` | forget one of your device tokens |
@@ -445,8 +474,8 @@ API endpoints except sign-in need `Authorization: Bearer <session token>`; pages
 | POST | `/api/groups` | `{name?, members?}` (user ids; I'm added) → 201 `{group}`. An empty name means the app names it after its members; up to 50 people |
 | PATCH | `/api/groups/:id` | `{name?, muted?, muted_until?}` (at least one): rename the chat or change only my mute → `{group}`. `muted: true` mutes indefinitely with an omitted/null deadline, or until `muted_until` (finite future Unix seconds); `muted: false` clears the deadline. A deadline alone updates the existing mute's deadline. Muting suppresses new-link, comment and watched/reaction alerts, not Queue counts or badges |
 | POST | `/api/groups/:id/members` | `{members}`: any group member adds people who are in Links → `{group}`. The legacy Everyone chat and direct chats cannot accept more members. Direct chats cannot be renamed. Nobody removes anyone else |
-| GET | `/api/groups/:id/link` | Any chat member fetches `{link: {url, created_at, created_by} \| null}`; default and direct chats refused (400), non-members get 404 |
-| POST | `/api/groups/:id/link` | Create a reusable chat invite link or return the existing one → 201 `{link}`. Only `{reset: true}` replaces it, stopping the old URL immediately. Only people already on Links can join; default chat refused |
+| GET | `/api/groups/:id/link` | Any chat member fetches `{link: {url, created_at, created_by} \| null}`; returns `{link: null}` when chat invite links are disabled. Default and direct chats refused (400), non-members get 404 |
+| POST | `/api/groups/:id/link` | Create a reusable chat invite link or return the existing one → 201 `{link}`. Only `{reset: true}` replaces it, stopping the old URL immediately. Only people already on Links can join; default chat refused. 403 when chat invite links are disabled |
 | DELETE | `/api/groups/:id/link` | Turn off the chat invite link → `{link: null}` |
 | DELETE | `/api/groups/:id` | Leave the chat; the links I sent stay in it. The last one out deletes it and its links (never the default chat). Leave shared group chats before leaving the direct chat with a group mate |
 | POST | `/api/links/:id/seen` | `{seen: true/false}` → `{link}`. On a new seen mark that clears the sender's unseen links across shared chats, the seen alert becomes a catch-up alert. Nothing repeats until the sender shares more and the reader clears those links too. Respects blocks, the final link's chat mute, and the sender's `watched` push preference. |
@@ -455,7 +484,7 @@ API endpoints except sign-in need `Authorization: Bearer <session token>`; pages
 | POST / PUT | `/api/links/:id/react` | `{emoji}`: one standard Unicode emoji sequence (up to 64 UTF-8 bytes); `null` removes. Invalid values return 400 without changing the reaction. Use `PUT` for custom emoji so older servers reject the request instead of clearing the reaction |
 | POST | `/api/links/:id/refresh` | `{}` → `{link}`; fetch the preview again immediately, unless already pending |
 | PATCH / DELETE | `/api/links/:id` | `{note}` (sender only) / –; 403 if the sender blocked you |
-| GET/POST | `/api/links/:id/comments` | Chat members only. GET → `{comments}` oldest first (ties by id). POST JSON `{body}` for nonempty text, or multipart form data with one `photo` (JPEG or PNG, up to 2 MB and 4096px per side) and optional text `body`. Text is trimmed and clipped to 1000 Unicode characters. POST → 201 `{comment}` and marks the link seen for the commenter. Comments are `{id, link_id, person, body, created_at, edited_at}` plus `has_photo: true` when attached; blocked authors and reported comments are hidden for the reader |
+| GET/POST | `/api/links/:id/comments` | Chat members only. GET → `{comments}` oldest first (ties by id). POST JSON `{body}` for nonempty text, or multipart form data with one `photo` (JPEG or PNG, up to 2 MB and 4096px per side) and optional text `body`. Photo uploads return 403 when disabled. Text is trimmed and clipped to 1000 Unicode characters. POST → 201 `{comment}` and marks the link seen for the commenter. Comments are `{id, link_id, person, body, created_at, edited_at}` plus `has_photo: true` when attached; blocked authors and reported comments are hidden for the reader |
 | PATCH/DELETE | `/api/comments/:id` | Author only, while still in the chat. PATCH `{body}` → `{comment}` (sets `edited_at`; caption may be empty if there is a photo). DELETE → `{ok:true}`. Deleting a comment, link or account cascades its comment photos |
 | GET | `/api/comments/:id/photo` | Returns the attached image bytes. Requires a signed-in current member who can see the comment; not publicly shareable or cacheable |
 | POST | `/api/reports` | `{link_id \| comment_id \| user_id, reason, details?}`; reason is `spam`, `offensive`, `harassment` or `other` → 201 |
@@ -465,9 +494,14 @@ API endpoints except sign-in need `Authorization: Bearer <session token>`; pages
 | POST | `/api/invites/accept` | `{token}` → `{group}`: an existing member joins a reusable chat link without using it up (repeat accepts return the same group; reset/disabled links return 404), or opens or starts a direct chat with the inviter; `group` is null for their own or an admin's invite. An open invite stays pending if the pair already had a chat; a verified recipient uses up an email-bound invite. Invites addressed to verified people already paired with the sender are omitted from the sender's pending list but their links remain usable. Without recorded email verification they can return to an existing direct chat without claiming an email-bound invite, but can't use it to start a new one; 404 for inactive links, 403 for a mismatched or unverified email |
 | GET | `/api/invites/kind/:token` | Public; `{open: true}` for an active reusable chat invite link, `{open: false}` otherwise. No chat or account details |
 | DELETE | `/api/invites/:id` | cancels a pending invite → `{invites}` |
+| GET/POST | `/api/friend-requests` | GET → `{incoming, outgoing}` (`incoming`: `{id, from, created_at}` for requests to my verified email, excluding blocked people and existing direct chats; `outgoing`: `{id, email, created_at}`). POST `{email}` → 201 `{request: {id, email, created_at}}`; always returns the same pending payload without revealing whether an account exists, is verified, or has blocked the requester |
+| POST | `/api/friend-requests/:id/accept` | accepts an incoming friend request, starting a 1-on-1 direct chat → `{group, incoming, outgoing}` |
+| POST | `/api/friend-requests/:id/decline` | declines an incoming friend request without revealing the decline to the requester → `{incoming, outgoing}` |
+| DELETE | `/api/friend-requests/:id` | cancels an outgoing friend request → `{incoming, outgoing}` |
+| DELETE | `/api/friends/:user_id` | removes a friend by ending the 1-on-1 direct chat for both sides without blocking or removing anyone from shared groups → `{ok: true, group_id}` |
 | GET | `/api/wallet/invite-pass` | Downloads a signed `.pkpass` with my reusable invite QR code (`application/vnd.apple.pkpass`); 503 when Wallet signing is not configured |
 | POST | `/api/wallet/invite-pass/reset` | Replaces my Wallet invite token → `{ok: true}`. The old QR code stops working immediately; fetch a new pass to use the new code |
-| GET | `/invite/:token` | public page for an invite link: who sent it, Open in Links, the Smart App Banner. Loading it never uses the invite up |
+| GET | `/invite/:token` | public page for an invite link: who sent it, Open in Links, the Smart App Banner. Loading it never uses the invite up. 404 for disabled chat invite links |
 | GET | `/.well-known/apple-app-site-association` | public; which paths open the app (only with `APPLE_APP_IDS`) |
 | GET | `/l/:token` | public link page (optional trailing slash) with only the title, thumbnail and original URL; rich previews and a universal link into the app. Unknown or deleted tokens return 404 |
 | GET | `/l/:token/image` | public cached thumbnail, accessible only with the link's unguessable token; 404 without a thumbnail or after deletion |

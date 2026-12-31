@@ -4,7 +4,7 @@ import { copyFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { localClock } from "./catchup.ts";
-import { defaultGroup, deleteEmptyGroups, directChat, ensureDirectChat, ensureDirectChatsFor, LEGACY, now, type InviteRow, type UserRow } from "./db.ts";
+import { clearPendingRequestsBetween, clearRemovedFriend, defaultGroup, deleteEmptyGroups, directChat, ensureDirectChat, ensureDirectChatsFor, LEGACY, now, type FriendRequestRow, type InviteRow, type UserRow } from "./db.ts";
 import { BadRequest, clip } from "./links.ts";
 import { screener } from "./moderation.ts";
 import { imageSize } from "./previews.ts";
@@ -68,6 +68,7 @@ function randomToken(): string {
 export const INVITE_DAYS = 7;
 /** Pending invites one person can have at a time. */
 export const MAX_PENDING_INVITES = 20;
+export const MAX_PENDING_FRIEND_REQUESTS = 20;
 export const MAX_GROUP_MEMBERS = 50;
 export const INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
@@ -131,6 +132,117 @@ export class Accounts {
   }
 
   /**
+   * Request a 1-on-1 chat with an existing Links user by email. Always returns the same pending
+   * payload whether or not an account exists, is verified, or has blocked the requester, so the
+   * endpoint cannot be used to probe accounts.
+   */
+  createFriendRequest(userId: string, rawEmail: unknown): {
+    request: { id: number; email: string; created_at: number };
+    notifyUserId: string | null;
+  } {
+    const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+    if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new BadRequest("That doesn't look like an email address.");
+    }
+    const me = this.db.query("SELECT email FROM users WHERE id = ?").get(userId) as { email: string | null } | null;
+    if (me?.email && me.email.toLowerCase() === email) {
+      throw new BadRequest("You can't send a friend request to yourself.");
+    }
+    const existing = this.db.query("SELECT * FROM friend_requests WHERE requester = ? AND email = ? COLLATE NOCASE")
+      .get(userId, email) as FriendRequestRow | null;
+    if (existing) {
+      return { request: { id: existing.id, email: existing.email, created_at: existing.created_at }, notifyUserId: null };
+    }
+    const { n } = this.db.query("SELECT COUNT(*) AS n FROM friend_requests WHERE requester = ?")
+      .get(userId) as { n: number };
+    if (n >= MAX_PENDING_FRIEND_REQUESTS) {
+      throw new BadRequest("You have a lot of friend requests waiting. Cancel some first.");
+    }
+    const row = this.db.query("INSERT INTO friend_requests (requester, email, created_at) VALUES (?, ?, ?) RETURNING *")
+      .get(userId, email, now()) as FriendRequestRow;
+    const target = this.db.query(
+      "SELECT id FROM users WHERE email = ? COLLATE NOCASE AND email_verified = 1 AND member = 1 AND id != ? LIMIT 1",
+    ).get(email, userId) as { id: string } | null;
+    let notifyUserId: string | null = null;
+    if (target && directChat(this.db, userId, target.id) === null) {
+      const blocked = this.db.query(
+        "SELECT 1 FROM blocks WHERE (blocker = ?1 AND blocked = ?2) OR (blocker = ?2 AND blocked = ?1)",
+      ).get(userId, target.id);
+      if (!blocked) notifyUserId = target.id;
+    }
+    return { request: { id: row.id, email: row.email, created_at: row.created_at }, notifyUserId };
+  }
+
+  /** Incoming requests addressed to this verified user, and their own outgoing requests. */
+  friendRequests(userId: string) {
+    const outgoing = this.db.query(
+      "SELECT id, email, created_at FROM friend_requests WHERE requester = ? ORDER BY created_at DESC, id DESC",
+    ).all(userId) as { id: number; email: string; created_at: number }[];
+    const me = this.db.query("SELECT email, email_verified FROM users WHERE id = ?")
+      .get(userId) as { email: string | null; email_verified: number } | null;
+    const incoming = me?.email && me.email_verified
+      ? (this.db.query(`SELECT r.id AS request_id, r.created_at AS requested_at, u.*
+          FROM friend_requests r
+          JOIN users u ON u.id = r.requester AND u.member = 1
+          WHERE r.email = ?1 COLLATE NOCASE
+            AND r.declined_at IS NULL
+            AND r.requester != ?2
+            AND NOT EXISTS (
+              SELECT 1 FROM blocks WHERE (blocker = ?2 AND blocked = r.requester) OR (blocker = r.requester AND blocked = ?2)
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM group_members a
+              JOIN group_members b ON b.group_id = a.group_id AND b.user_id = r.requester
+              JOIN groups g ON g.id = a.group_id AND g.is_direct = 1
+              WHERE a.user_id = ?2
+            )
+          ORDER BY r.created_at DESC, r.id DESC`)
+        .all(me.email, userId) as (UserRow & { request_id: number; requested_at: number })[])
+        .map((r) => ({ id: r.request_id, from: publicUser(r, this.config.publicUrl), created_at: r.requested_at }))
+      : [];
+    return { incoming, outgoing };
+  }
+
+  acceptFriendRequest(userId: string, id: number): { groupId: number; requesterId: string } {
+    const me = this.db.query("SELECT email, email_verified FROM users WHERE id = ?")
+      .get(userId) as { email: string | null; email_verified: number } | null;
+    if (!me?.email || !me.email_verified) throw new AuthError("That friend request is no longer pending.", 404);
+    const row = this.db.query(`SELECT r.* FROM friend_requests r
+      JOIN users u ON u.id = r.requester AND u.member = 1
+      WHERE r.id = ?1 AND r.email = ?2 COLLATE NOCASE AND r.declined_at IS NULL AND r.requester != ?3
+        AND NOT EXISTS (
+          SELECT 1 FROM blocks WHERE (blocker = ?3 AND blocked = r.requester) OR (blocker = r.requester AND blocked = ?3)
+        )`).get(id, me.email, userId) as FriendRequestRow | null;
+    if (!row) throw new AuthError("That friend request is no longer pending.", 404);
+    const groupId = this.connectDirect(row.requester, userId);
+    this.db.run("DELETE FROM friend_requests WHERE id = ?", [id]);
+    return { groupId, requesterId: row.requester };
+  }
+
+  /** Marks declined without deleting, so the requester cannot infer the account exists. */
+  declineFriendRequest(userId: string, id: number): boolean {
+    const me = this.db.query("SELECT email, email_verified FROM users WHERE id = ?")
+      .get(userId) as { email: string | null; email_verified: number } | null;
+    if (!me?.email || !me.email_verified) return false;
+    return this.db.run(
+      "UPDATE friend_requests SET declined_at = ? WHERE id = ? AND email = ? COLLATE NOCASE AND declined_at IS NULL AND requester != ?",
+      [now(), id, me.email, userId],
+    ).changes > 0;
+  }
+
+  cancelFriendRequest(userId: string, id: number): boolean {
+    return this.db.run("DELETE FROM friend_requests WHERE id = ? AND requester = ?", [id, userId]).changes > 0;
+  }
+
+  /** Explicitly connects two people in a 1-on-1 chat, clearing any earlier unfriend and pending requests. */
+  private connectDirect(a: string, b: string): number {
+    clearRemovedFriend(this.db, a, b);
+    const groupId = ensureDirectChat(this.db, a, b);
+    clearPendingRequestsBetween(this.db, a, b);
+    return groupId;
+  }
+
+  /**
    * A link's invite if it still works (unused, not expired, not revoked), for the /invite page. Never
    * uses it up. `inviter` is null for an admin's invite.
    */
@@ -142,7 +254,7 @@ export class Accounts {
   }
 
   openInvite(token: string) {
-    if (!INVITE_TOKEN_RE.test(token)) return null;
+    if (!this.config.allowChatInviteLinks || !INVITE_TOKEN_RE.test(token)) return null;
     return this.db.query(`SELECT i.*, u.name AS inviter FROM chat_invite_links i
       LEFT JOIN users u ON u.id = i.created_by WHERE i.token = ?`).get(token) as
       { group_id: number; created_by: string | null; inviter: string | null } | null;
@@ -170,6 +282,7 @@ export class Accounts {
   }
 
   chatLink(groupId: number) {
+    if (!this.config.allowChatInviteLinks) return null;
     const row = this.db.query("SELECT * FROM chat_invite_links WHERE group_id = ?").get(groupId) as
       { token: string; created_at: number; created_by: string | null } | null;
     return row ? { url: `${this.config.publicUrl}/invite/${row.token}`, created_at: row.created_at, created_by: row.created_by } : null;
@@ -546,10 +659,13 @@ export class Accounts {
       }
       const invite = this.findInvite(inviteToken, email, !!user.email_verified);
       const wallet = invite ? null : this.walletInvite(inviteToken);
+      if (!invite && !wallet && !this.config.allowOpenSignup) {
+        throw new AuthError("Sign-ups are currently invite-only.", 403);
+      }
       this.admit(user.id);
-      if (wallet) return ensureDirectChat(this.db, wallet.invited_by, user.id);
+      if (wallet) return this.connectDirect(wallet.invited_by, user.id);
       if (!invite) return null;
-      const group = invite.invited_by ? ensureDirectChat(this.db, invite.invited_by, user.id) : null;
+      const group = invite.invited_by ? this.connectDirect(invite.invited_by, user.id) : null;
       this.useUp(invite, user.id, group);
       console.log(`invite ${invite.id} from ${invite.invited_by ?? "admin"} used by ${user.id}`);
       return group;
@@ -583,7 +699,7 @@ export class Accounts {
       : null;
     if (!row) {
       const wallet = this.walletInvite(token);
-      if (wallet) return wallet.invited_by === userId ? null : ensureDirectChat(this.db, wallet.invited_by, userId);
+      if (wallet) return wallet.invited_by === userId ? null : this.connectDirect(wallet.invited_by, userId);
     }
     if (row && row.used_by === userId) {
       // Opened again after it let them in: back to the chat it took them to, if they're still there.
@@ -605,7 +721,7 @@ export class Accounts {
         throw new AuthError("Verify your email address, then sign in again.", 403);
       }
     }
-    const direct = pair ?? ensureDirectChat(this.db, row.invited_by, userId);
+    const direct = pair ?? this.connectDirect(row.invited_by, userId);
     if (pair === null || row.email) this.useUp(row, userId, direct);
     return direct;
   }

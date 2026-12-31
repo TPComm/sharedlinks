@@ -221,7 +221,7 @@ final class LinksUITests: XCTestCase {
         XCTAssertFalse(app.buttons["addLink.send"].isEnabled)
         XCTAssertTrue(app.staticTexts["addLink.needsChat"].exists)
         app.buttons["addLink.invite"].tap()
-        XCTAssertTrue(app.navigationBars["Invite a Friend"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Add Friend"].waitForExistence(timeout: 10))
     }
 
     func testFriendsLinkShowsUpInToWatchWithItsNote() throws {
@@ -235,9 +235,31 @@ final class LinksUITests: XCTestCase {
         XCTAssert(row.label.contains("Unseen"), row.label)
     }
 
+    func testAppIconSettingsShowsDefaultAndColorfulIcons() {
+        launch()
+        app.buttons["account"].tap()
+        scrolledTo(app.buttons["profile.appIcon"]).tap()
+
+        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 10))
+        let defaultIcon = app.buttons["appIcon.default"]
+        let colorfulIcon = app.buttons["appIcon.colorful"]
+        XCTAssertTrue(defaultIcon.exists)
+        XCTAssertTrue(defaultIcon.isSelected)
+        XCTAssertTrue(colorfulIcon.exists)
+        XCTAssertFalse(colorfulIcon.isSelected)
+    }
+
     func testLongPressOpenStillMarksItWatched() throws {
         let link = try seed(by: server.friend)
         launch()
+        app.buttons["account"].tap()
+        let browser = scrolledTo(app.buttons["profile.openLinksIn"])
+        browser.tap()
+        app.buttons["Default browser"].tap()
+        app.navigationBars["Profile"].buttons["Done"].tap()
+        app.quit()
+        launch()
+
         let row = waitForRow(link, in: "toWatch")
         // The fast path: straight out to the link (Safari, for these .invalid URLs), marking it watched.
         let me = try server.state(as: server.me).me
@@ -250,6 +272,11 @@ final class LinksUITests: XCTestCase {
         XCTAssert(row.waitForNonExistence(timeout: 10), "still in To Watch")
         app.tabBars.buttons["Seen"].tap()
         XCTAssert(self.row(link, in: "watched").waitForExistence(timeout: 5), "not in Watched")
+
+        app.buttons["account"].tap()
+        scrolledTo(browser).tap()
+        app.buttons["In-app browser"].tap()
+        app.navigationBars["Profile"].buttons["Done"].tap()
     }
 
     func testMarkingWatchedMovesItToWatchedAndTellsTheServer() throws {
@@ -318,6 +345,73 @@ final class LinksUITests: XCTestCase {
         done.tap()
         XCTAssert(row(only, in: "toWatch").waitForNonExistence(timeout: 10), "still in the Queue")
         XCTAssertFalse(app.buttons["swipeQueue.open"].exists, "Swipe Through offered on an empty Queue")
+    }
+
+    func testReportingAPersonFromSwipeQueueCommentsShowsToast() throws {
+        let api = server!
+        let me = try api.state(as: api.me).me
+        let name = "Swipe Queue Report \(shortID())"
+        let chat = try api.startChat(name: name, members: [me], as: api.friend)
+        leaveAfterwards(chat.id)
+        let link = try api.add(uniqueURL(), to: chat.id, as: api.friend)
+        let comment = try api.addComment(link.id, body: "A comment from the sender", as: api.friend)
+        launch()
+        pickChat(name)
+        waitForRow(link, in: "toWatch")
+        app.buttons["swipeQueue.open"].tap()
+        app.buttons["swipeQueue.comments"].firstMatch.tap()
+
+        let done = app.buttons["swipeQueue.comments.done"]
+        XCTAssert(done.waitForExistence(timeout: 5))
+        let person = app.buttons["comment.person.\(comment.id)"]
+        XCTAssert(person.waitForExistence(timeout: 10))
+        XCTAssert(person.isHittable)
+        person.tap()
+
+        let report = app.buttons["personSheet.report"]
+        XCTAssert(report.waitForExistence(timeout: 5))
+        report.tap()
+        app.buttons["Harassment or Bullying"].tap()
+
+        let toast = app.staticTexts.matching(identifier: "toast.swipeQueueComments.message")
+            .matching(NSPredicate(format: "label == %@", "Reported Friend")).firstMatch
+        XCTAssert(toast.waitForExistence(timeout: 5))
+        XCTAssert(done.isHittable)
+    }
+
+    func testBlockingTheLinkSenderClosesSwipeQueueComments() throws {
+        let api = server!
+        let me = try api.state(as: api.me).me
+        let friend = try api.state(as: api.friend).me
+        let name = "Swipe Queue Moderation \(shortID())"
+        let chat = try api.startChat(name: name, members: [me], as: api.friend)
+        leaveAfterwards(chat.id)
+        addTeardownBlock { try? api.unblock(friend, as: api.me) }
+        let link = try api.add(uniqueURL(), to: chat.id, as: api.friend)
+        let comment = try api.addComment(link.id, body: "A comment from the sender", as: api.friend)
+        launch()
+        pickChat(name)
+        waitForRow(link, in: "toWatch")
+        app.buttons["swipeQueue.open"].tap()
+        app.buttons["swipeQueue.comments"].firstMatch.tap()
+
+        let done = app.buttons["swipeQueue.comments.done"]
+        XCTAssert(done.waitForExistence(timeout: 5))
+        let person = app.buttons["comment.person.\(comment.id)"]
+        XCTAssert(person.waitForExistence(timeout: 10))
+        XCTAssert(person.isHittable)
+        person.tap()
+        let block = app.buttons["personSheet.block"]
+        XCTAssert(block.waitForExistence(timeout: 10), "The person sheet didn't open over Swipe Queue comments")
+        block.tap()
+        let confirm = app.alerts["Block Friend?"].buttons["Block"]
+        XCTAssert(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+
+        XCTAssert(done.waitForNonExistence(timeout: 5), "Comments stayed open after the link was hidden")
+        XCTAssert(app.scrollViews["swipeQueue"].exists)
+        try api.eventually("link hidden from me") { try api.state(as: api.me).link(link.id) == nil ? true : nil }
+        XCTAssertNotNil(try api.state(as: api.friend).link(link.id))
     }
 
     func testNewLinkDeepLinkClosesSwipeThrough() throws {
@@ -605,11 +699,30 @@ final class LinksUITests: XCTestCase {
         let me = try server.state(as: server.me).me
         app.buttons["linkPage.watch"].tap()
         try server.eventually(timeout: 20, "seen by me") { try server.state(as: server.friend).link(link.id)?.seen[me] }
-        XCTAssert(safari.wait(for: .runningForeground, timeout: safariLaunch), "the link didn't open")
-        app.activate()
+        let close = app.buttons["Close"]
+        XCTAssert(close.waitForExistence(timeout: safariLaunch), "the in-app browser didn't open")
+        XCTAssertEqual(app.state, .runningForeground)
+        // Safari's remote accessibility element supplies a hit point at the edge of its rounded button.
+        close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssert(page(link).waitForExistence(timeout: 10), "not on the link's page")
         XCTAssert(app.buttons["linkPage.markNotWatched"].waitForExistence(timeout: 5), "not shown as watched")
         XCTAssertFalse(app.buttons["linkPage.markWatched"].exists, "still offers Mark as Watched")
+    }
+
+    func testNewLinkDeepLinkClosesInAppBrowser() throws {
+        let link = try seed(by: server.friend)
+        let add = URL(string: "sharedlinks://add")!
+        launch(opening: [add])
+        waitForRow(link, in: "toWatch").tap()
+        XCTAssert(page(link).waitForExistence(timeout: 5), "no page for the link")
+
+        app.buttons["linkPage.watch"].tap()
+        let close = app.buttons["Close"]
+        XCTAssert(close.waitForExistence(timeout: safariLaunch), "the in-app browser didn't open")
+
+        app.openInApp(add)
+        XCTAssert(app.textFields["addLink.text"].waitForExistence(timeout: 10), "New Link stuck behind the in-app browser")
+        XCTAssertFalse(close.exists, "in-app browser stayed open after the New Link deep link")
     }
 
     func testSentLinksPageShowsWhoHasSeenIt() throws {
@@ -656,6 +769,28 @@ final class LinksUITests: XCTestCase {
     }
 
     // MARK: Comments
+
+    func testReportingAPersonFromActivityShowsToast() throws {
+        let link = try seed(by: server.me)
+        let comment = try server.addComment(link.id, body: "Activity reply", as: server.friend)
+        launch()
+        let activity = app.buttons["activity.open"]
+        XCTAssert(activity.waitForExistence(timeout: 10))
+        activity.tap()
+        let row = app.buttons["activity.comment.\(link.id).\(comment.id)"]
+        XCTAssert(row.waitForExistence(timeout: 10))
+        menu(on: row, item: "View Friend").tap()
+
+        let report = app.buttons["personSheet.report"]
+        XCTAssert(report.waitForExistence(timeout: 5))
+        report.tap()
+        app.buttons["Harassment or Bullying"].tap()
+
+        let toast = app.staticTexts.matching(identifier: "toast.activity.message")
+            .matching(NSPredicate(format: "label == %@", "Reported Friend")).firstMatch
+        XCTAssert(toast.waitForExistence(timeout: 5))
+        XCTAssert(app.navigationBars["Activity"].exists)
+    }
 
     func testActivityShowsReactionsAndOpensComments() throws {
         let link = try seed(by: server.me, note: String(repeating: "Activity link with a long sender note. ", count: 18))
@@ -907,6 +1042,50 @@ final class LinksUITests: XCTestCase {
         XCTAssertNotNil(try server.state(as: server.me).link(link.id))
     }
 
+    func testReportingAndBlockingAPersonFromAComment() throws {
+        let api = server!
+        let friendID = try api.state(as: api.friend).me
+        let link = try api.add(uniqueURL(), as: api.me)
+        addTeardownBlock {
+            try? api.unblock(friendID, as: api.me)
+            try? api.delete(link.id, as: api.me)
+        }
+        let comment = try api.addComment(link.id, body: "A comment from Friend", as: api.friend)
+        launch()
+        app.tabBars.buttons["Sent"].tap()
+        waitForRow(link, in: "sent").tap()
+        let page = page(link)
+        XCTAssert(page.waitForExistence(timeout: 5))
+        let person = app.buttons["comment.person.\(comment.id)"]
+        for _ in 0..<4 where !person.isHittable { page.swipeUp() }
+        XCTAssert(person.isHittable)
+        person.tap()
+
+        let report = app.buttons["personSheet.report"]
+        XCTAssert(report.waitForExistence(timeout: 5))
+        report.tap()
+        app.buttons["Harassment or Bullying"].tap()
+        XCTAssert(app.staticTexts["Reported Friend"].waitForExistence(timeout: 5))
+        XCTAssertEqual(try api.comments(link.id, as: api.me).map(\.id), [comment.id])
+        XCTAssertTrue(person.isHittable)
+        person.tap()
+
+        let block = app.buttons["personSheet.block"]
+        XCTAssert(block.waitForExistence(timeout: 5))
+        block.tap()
+        let confirmation = app.alerts["Block Friend?"]
+        XCTAssert(confirmation.buttons["Block and Report"].waitForExistence(timeout: 5))
+        confirmation.buttons["Cancel"].tap()
+        XCTAssertEqual(try api.state(as: api.me).blocked, [])
+        block.tap()
+        confirmation.buttons["Block"].tap()
+
+        XCTAssert(app.staticTexts["comments.empty"].waitForExistence(timeout: 5))
+        try api.eventually("blocked Friend") { try api.state(as: api.me).blocked.contains(friendID) ? true : nil }
+        XCTAssertEqual(try api.comments(link.id, as: api.me).count, 0)
+        XCTAssertEqual(try api.comments(link.id, as: api.friend).map(\.id), [comment.id])
+    }
+
     // MARK: Changes
 
     func testAddingALinkInTheAppSendsIt() throws {
@@ -1090,12 +1269,57 @@ final class LinksUITests: XCTestCase {
         let created = try XCTUnwrap(server.pendingInvites(as: server.me).first { !existing.contains($0.id) })
         XCTAssertNil(created.groupID, "an invite from Everyone must not grant access to Everyone")
         XCTAssert(app.staticTexts["Starts a chat with just you two. The link works once, for a week."].waitForExistence(timeout: 5))
-        app.buttons["Done"].firstMatch.tap()
+        app.navigationBars["Add Friend"].buttons["Done"].tap()
         let pending = app.staticTexts["Invite link"]
         XCTAssert(pending.waitForExistence(timeout: 5), "not under Invited")
         swipe(pending, revealing: app.buttons["Cancel Invite"])
         app.buttons["Cancel Invite"].tap()
         XCTAssert(pending.waitForNonExistence(timeout: 5), "still under Invited")
+        app.buttons["Done"].tap()
+    }
+
+    func testSendingAndCancellingAFriendRequestByEmail() throws {
+        launch()
+        app.buttons["account"].tap()
+        app.buttons["People"].tap()
+        app.buttons["inviteFriend"].tap()
+        XCTAssert(app.navigationBars["Add Friend"].waitForExistence(timeout: 5))
+        let email = "friend-\(shortID().lowercased())@example.com"
+        let field = app.textFields["friendRequest.email"]
+        XCTAssert(field.waitForExistence(timeout: 5), "no friend request email field")
+        type(email, into: field)
+        app.buttons["friendRequest.send"].tap()
+        XCTAssert(app.staticTexts["Request sent. If they have a Links account with that email, they’ll see it under People."].waitForExistence(timeout: 10))
+        app.navigationBars["Add Friend"].buttons["Done"].tap()
+
+        let pending = app.staticTexts[email]
+        XCTAssert(pending.waitForExistence(timeout: 5), "not under Sent Requests")
+        swipe(pending, revealing: app.buttons["Cancel Request"])
+        app.buttons["Cancel Request"].tap()
+        XCTAssert(pending.waitForNonExistence(timeout: 5), "still under Sent Requests")
+        app.buttons["Done"].tap()
+    }
+
+    func testCancellingAFriendRequestThatsAlreadyGoneSaysSoAndDropsIt() throws {
+        let email = "gone-\(shortID().lowercased())@example.com"
+        let id = try server.sendFriendRequest(email: email, as: server.me)
+        launch()
+        app.buttons["account"].tap()
+        app.buttons["People"].tap()
+        let pending = app.staticTexts[email]
+        XCTAssert(pending.waitForExistence(timeout: 5), "not under Sent Requests")
+        try server.cancelFriendRequest(id, as: server.spare)
+        XCTAssert(pending.exists, "request disappeared before tapping Cancel")
+        swipe(pending, revealing: app.buttons["Cancel Request"])
+        app.buttons["Cancel Request"].tap()
+
+        let alert = app.alerts["Couldn't Do That"]
+        XCTAssert(alert.waitForExistence(timeout: 10), "no alert")
+        XCTAssert(alert.staticTexts["That friend request is no longer pending."].exists)
+        alert.buttons["OK"].tap()
+        XCTAssert(alert.waitForNonExistence(timeout: 5))
+        XCTAssert(app.buttons["inviteFriend"].exists, "People closed")
+        XCTAssert(pending.waitForNonExistence(timeout: 5), "still under Sent Requests")
         app.buttons["Done"].tap()
     }
 
@@ -1193,7 +1417,7 @@ final class LinksUITests: XCTestCase {
         let sent = waitForRow(link, in: "sent")
         waitFor(sent, labelContaining: "\(emoji) ")
         sent.tap()
-        XCTAssert(page(link).staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(emoji) "))
+        XCTAssert(page(link).buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(emoji) "))
             .firstMatch.waitForExistence(timeout: 5))
     }
 
@@ -1723,6 +1947,40 @@ final class LinksUITests: XCTestCase {
         XCTAssertEqual(Set(try server.state(as: server.me).groups.map(\.id)), groupsBefore)
     }
 
+    func testNewChatUpdatesItsActionWhenASelectedPersonLeaves() throws {
+        let third = try XCTUnwrap(ProcessInfo.processInfo.environment["LINKS_NO_CHATS_TOKEN"])
+        let server = server!
+        let me = try server.state(as: server.me).me
+        try server.acceptInvite(server.invite(as: server.me), as: third)
+        let direct = try XCTUnwrap(server.state(as: third).groups.first {
+            $0.isDirect == true && $0.members.contains(me)
+        })
+        addTeardownBlock {
+            try? server.leaveChat(direct.id, as: third)
+            try server.leaveChat(direct.id, as: server.me)
+        }
+
+        launch()
+        openChatPicker()
+        app.buttons["New Chat…"].tap()
+        let field = app.textFields["chat.name"]
+        let save = app.buttons["chat.save"]
+        XCTAssert(field.waitForExistence(timeout: 5))
+        app.buttons["chat.person.Friend"].tap()
+        let thirdRow = scrolledTo(app.buttons["chat.person.No Chats"])
+        thirdRow.tap()
+        XCTAssertEqual(save.label, "Start")
+        XCTAssertTrue(field.isEnabled)
+
+        try server.leaveChat(direct.id, as: third)
+        XCTAssert(thirdRow.waitForNonExistence(timeout: 30))
+        XCTAssertEqual(save.label, "Open Chat")
+        XCTAssertFalse(field.isEnabled)
+        save.tap()
+        XCTAssert(field.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["chatPicker"].label, "Friend")
+    }
+
     func testChatSwitcherSearchesOlderChatsByMemberAndSwitchesToThem() throws {
         let me = try server.state(as: server.me)
         let friendID = try server.state(as: server.friend).me
@@ -1826,7 +2084,7 @@ final class LinksUITests: XCTestCase {
         let created = try XCTUnwrap(server.pendingInvites(as: server.me).first { !existing.contains($0.id) })
         defer { try? server.cancelInvite(created.id, as: server.me) }
         XCTAssertNil(created.groupID, "an invite from a named group must not grant access to the group")
-        app.buttons["Done"].firstMatch.tap()
+        app.navigationBars["Add Friend"].buttons["Done"].tap()
         app.buttons["Done"].tap()
 
         // Every tab shows the same chat.
@@ -1970,7 +2228,13 @@ final class LinksUITests: XCTestCase {
         checkSelection("Everyone")
         to.tap()
         let friend = app.buttons["Friend"].firstMatch
-        XCTAssert(friend.waitForExistence(timeout: 10), "no direct destination for Friend")
+        var foundFriend = friend.waitForExistence(timeout: 10)
+        // The extension can still be resizing when the first tap's hit point is computed.
+        if !foundFriend, to.isHittable, !app.buttons["Everyone"].firstMatch.exists {
+            to.tap()
+            foundFriend = friend.waitForExistence(timeout: 10)
+        }
+        XCTAssert(foundFriend, "no direct destination for Friend")
         XCTAssert(app.buttons["Friend (Group)"].exists, "the existing unnamed group should stay available separately")
         friend.tap()
         checkSelection("Friend")

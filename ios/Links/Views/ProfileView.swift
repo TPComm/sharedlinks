@@ -44,6 +44,7 @@ struct ProfileSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @AppStorage(LinkBrowser.defaultsKey) private var linkBrowser = LinkBrowser.inApp
     @Binding var afterClose: (() -> Void)?
     @State private var renaming = false
     @State private var nameDraft = ""
@@ -100,10 +101,14 @@ struct ProfileSheet: View {
                 }
                 Section {
                     NavigationLink {
-                        PeopleList().toolbar { doneButton }
+                        PeopleList { person in
+                            close { model.openDirectChat(with: person) }
+                        }
+                        .toolbar { doneButton }
                     } label: {
                         Label("People", systemImage: "person.2")
                     }
+                    .badge(model.incomingFriendRequests.count)
                     .accessibilityIdentifier("people")
                     NavigationLink {
                         BlockedPeopleList().toolbar { doneButton }
@@ -152,6 +157,19 @@ struct ProfileSheet: View {
                     }
                 }
                 Section("Settings") {
+                    Picker("Open links in", selection: $linkBrowser) {
+                        Text("In-app browser").tag(LinkBrowser.inApp)
+                        Text("Default browser").tag(LinkBrowser.defaultBrowser)
+                    }
+                    .accessibilityIdentifier("profile.openLinksIn")
+                    if UIApplication.shared.supportsAlternateIcons {
+                        NavigationLink {
+                            AppIconView().toolbar { doneButton }
+                        } label: {
+                            Label("App Icon", systemImage: "app")
+                        }
+                        .accessibilityIdentifier("profile.appIcon")
+                    }
                     // iOS asks only once, so this is where people who said no (or only allowed the
                     // badge, before notifications) turn them on.
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) {

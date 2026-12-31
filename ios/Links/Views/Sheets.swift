@@ -37,7 +37,7 @@ struct AddLinkSheet: View {
             Form {
                 if needsChat {
                     Section {
-                        Button("Invite a Friend") { inviting = true }
+                        Button("Add Friend") { inviting = true }
                             .accessibilityIdentifier("addLink.invite")
                     } header: {
                         Text("Start a chat before sending links.")

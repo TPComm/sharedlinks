@@ -63,10 +63,10 @@ final class TourUITests: XCTestCase {
         XCTAssert(waitForPage("A Couple of Extras"))
         XCTAssertFalse(app.buttons["tour.skip"].exists, "Skip on the last page")
         app.buttons["tour.done"].tap()
+        answerNotificationPrompt()
+        // A new person has nothing to catch up on.
         let featureSkip = app.buttons["featureTour.skip"]
-        waitForNotificationsBeforeFeatureTour(in: app)
-        featureSkip.tap()
-        XCTAssert(featureSkip.waitForNonExistence(timeout: 20))
+        XCTAssertFalse(featureSkip.waitForExistence(timeout: 5), "feature tours followed the welcome tour")
 
         // The inbox, with the gesture tips on the friend's link, one after another.
         XCTAssert(app.tabBars.buttons["Queue"].waitForExistence(timeout: 20))
@@ -84,7 +84,13 @@ final class TourUITests: XCTestCase {
         XCTAssertFalse(featureSkip.exists, "feature tours came back")
         XCTAssertFalse(app.staticTexts["React to a Link"].exists, "a tip came back")
 
-        // ...until it's asked for.
+        // ...until it's asked for: What's New still has every page.
+        app.buttons["account"].tap()
+        scrolledTo(app.buttons["profile.whatsNew"]).tap()
+        XCTAssert(waitForPage("Make Links Yours", timeout: 30), "What's New didn't start at the first feature")
+        featureSkip.tap()
+        XCTAssert(featureSkip.waitForNonExistence(timeout: 20))
+
         app.buttons["account"].tap()
         scrolledTo(app.buttons["Show Tour Again"]).tap()
         XCTAssert(waitForPage("Welcome to Links"), "Show Tour Again didn't")
@@ -100,7 +106,39 @@ final class TourUITests: XCTestCase {
         XCTAssert(app.staticTexts["Links Is in Your Share Sheet"].waitForNonExistence(timeout: 20))
     }
 
+    func testSkippingTheTourLeavesNoFeatureTours() throws {
+        // A friend's link, so a gesture tip shows once nothing else is in the way.
+        let link = try server.add("https://links-e2e.invalid/\(UUID().uuidString.lowercased())", as: server.friend)
+        let server = server!
+        addTeardownBlock { try? server.delete(link.id, as: server.friend) }
+        launch(firstRun: true)
+
+        XCTAssert(waitForPage("Welcome to Links", timeout: 20), "no tour on the first launch")
+        app.buttons["tour.skip"].tap()
+        answerNotificationPrompt()
+        XCTAssertFalse(app.buttons["featureTour.skip"].waitForExistence(timeout: 5),
+                       "feature tours followed the skipped welcome tour")
+    }
+
     // MARK: Helpers
+
+    /// Allows notifications if asked. A gesture tip means the app is past asking: an earlier
+    /// test may already have answered for this Simulator.
+    private func answerNotificationPrompt() {
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+        let tip = app.staticTexts["React to a Link"]
+        let deadline = ContinuousClock.now + .seconds(180)
+        repeat {
+            if allow.exists {
+                allow.tap()
+                XCTAssert(allow.waitForNonExistence(timeout: 20), "the notification prompt stayed")
+                return
+            }
+            if tip.exists { return }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+        } while ContinuousClock.now < deadline
+        XCTFail("neither the notification prompt nor a tip appeared")
+    }
 
     private func launch(firstRun: Bool) {
         app.launchEnvironment = [

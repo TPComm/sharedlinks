@@ -22,10 +22,11 @@ struct LinkDetailView: View {
     @Environment(AppModel.self) private var model
     let linkID: Int
     var destination: LinkDetailDestination?
+    var onMessage: (@MainActor (String) -> Void)?
 
     var body: some View {
         if let link = model.inbox.links.first(where: { $0.id == linkID }) {
-            LinkPage(link: link, destination: destination)
+            LinkPage(link: link, destination: destination, onMessage: onMessage)
         } else {
             // Someone deleted it while this page was open (or while the app was away), or I
             // reported it or blocked its sender on another device.
@@ -37,11 +38,11 @@ struct LinkDetailView: View {
 
 private struct LinkPage: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     let link: SharedLink
     var destination: LinkDetailDestination?
+    let onMessage: (@MainActor (String) -> Void)?
     @State private var contentHeight: CGFloat = 0
     @State private var landed = false
     @State private var thread = LinkThread()
@@ -54,6 +55,7 @@ private struct LinkPage: View {
     @State private var blocking = false
     @State private var nudging = false
     @State private var sendingToChat = false
+    @State private var selectedPerson: LinkUser?
     /// Set by Delete, Report and Block, which go back first and act once the page has gone, so
     /// the page doesn't turn into "Link Deleted" on its way out.
     @State private var afterLeaving: (@MainActor () async -> Void)?
@@ -74,7 +76,7 @@ private struct LinkPage: View {
                     actions
                     reactions.id("reactions")
                     receipts.id("seen")
-                    CommentThreadView(thread: thread, linkID: link.id)
+                    CommentThreadView(thread: thread, linkID: link.id) { selectedPerson = $0 }
                         .id("comments")
                 }
                 .padding(.horizontal, 20)
@@ -98,7 +100,7 @@ private struct LinkPage: View {
                 guard !Task.isCancelled else { return }
                 let target: String
                 if case .comment(let id) = destination, let id,
-                   !thread.comments.contains(where: { $0.id == id }) {
+                   !thread.visibleComments(in: inbox).contains(where: { $0.id == id }) {
                     target = "comments"
                 } else {
                     target = destination.scrollID
@@ -134,6 +136,7 @@ private struct LinkPage: View {
         .linkNoteEditor(link, isPresented: $editingNote, draft: $noteDraft)
         .linkModeration(link, reporting: $reporting, blocking: $blocking, perform: leave)
         .sheet(isPresented: $sendingToChat) { SendToChatSheet(link: link) }
+        .personSheet($selectedPerson, onMessage: onMessage)
         .onDisappear {
             guard let work = afterLeaving else { return }
             afterLeaving = nil
@@ -249,19 +252,26 @@ private struct LinkPage: View {
     }
 
     private var reactions: some View {
-        let others = link.reactions.filter { $0.key != inbox.me }.sorted { $0.key < $1.key }
+        let others = link.reactions.keys.filter { $0 != inbox.me }.sorted()
         return VStack(alignment: .leading, spacing: 10) {
             Text("Reactions").font(.headline)
             ReactionBar(current: link.reactions[inbox.me]) { emoji in
                 picks += 1
                 Task { await model.react(link, emoji) }
             }
-            if !others.isEmpty {
-                Text(others.map { "\($0.value) \(inbox.name(of: $0.key))" }.joined(separator: "    "))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            ForEach(others, id: \.self) { id in
+                let label = "\(link.reactions[id, default: ""]) \(inbox.name(of: id))"
+                if let person = inbox.user(id) {
+                    Button(label) { selectedPerson = person }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.tint)
+                        .accessibilityIdentifier("reaction.person.\(person.id)")
+                } else {
+                    Text(label).foregroundStyle(.secondary)
+                }
             }
         }
+        .font(.subheadline)
     }
 
     @ViewBuilder private var receipts: some View {
@@ -274,18 +284,15 @@ private struct LinkPage: View {
                 }
                 ForEach(receipts) { receipt in
                     HStack(spacing: 10) {
-                        HStack(spacing: 10) {
-                            AvatarView(user: inbox.user(receipt.id), size: 28)
-                            Text(inbox.name(of: receipt.id))
-                            Spacer()
-                            if let date = receipt.date {
-                                Label(LinkFormat.ago(date), systemImage: "checkmark")
-                                    .foregroundStyle(.blue)
-                            } else {
-                                Text("Not yet").foregroundStyle(.secondary)
+                        if let person = inbox.user(receipt.id) {
+                            Button { selectedPerson = person } label: {
+                                receiptLabel(receipt)
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("receipt.person.\(person.id)")
+                        } else {
+                            receiptLabel(receipt)
                         }
-                        .accessibilityElement(children: .combine)
                         if mine && receipt.date == nil {
                             Button(recentlyNudged(receipt.id) ? "Nudged" : "Nudge") {
                                 sendNudge(to: [receipt.id])
@@ -305,6 +312,22 @@ private struct LinkPage: View {
                 }
             }
         }
+    }
+
+    private func receiptLabel(_ receipt: Receipt) -> some View {
+        HStack(spacing: 10) {
+            AvatarView(user: inbox.user(receipt.id), size: 28)
+            Text(inbox.name(of: receipt.id))
+            Spacer()
+            if let date = receipt.date {
+                Label(LinkFormat.ago(date), systemImage: "checkmark")
+                    .foregroundStyle(.blue)
+            } else {
+                Text("Not yet").foregroundStyle(.secondary)
+            }
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 
     private struct Receipt: Identifiable {
@@ -378,7 +401,7 @@ private struct LinkPage: View {
     }
 
     private func watch() {
-        model.open(link, with: openURL)
+        model.open(link)
     }
 
     private func mark(_ watched: Bool) {

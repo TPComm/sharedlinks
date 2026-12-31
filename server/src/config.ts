@@ -24,9 +24,12 @@ export interface Config {
   /** Optional: with PKCE the code exchange works without it. */
   workosApiKey: string;
   workosApi: string;
+  allowOpenSignup: boolean;
+  allowChatInviteLinks: boolean;
+  allowCommentPhotos: boolean;
   /**
    * The old ALLOWED_EMAILS guest list (emails or "@domain.com"). Only the v7 migration reads it, to
-   * decide who of those already signed up stays in; invites are the only way in now.
+   * decide who of those already signed up stays in.
    */
   legacyAllowedEmails: string[];
   /** Let preview fetches reach private/loopback addresses. Only for tests. */
@@ -39,6 +42,7 @@ export interface Config {
   appleAppIds: string[];
   /** The app's numeric App Store ID, for the Smart App Banner on the web pages. Empty = no banner. */
   appStoreId: string;
+  minBuild: number;
   /** Pause between re-fetches of old links' previews after an upgrade; 0 turns that off. */
   previewBackfillMs: number;
   catchupIntervalMs: number;
@@ -57,6 +61,14 @@ export type ApnsEnv = "production" | "sandbox";
 
 /** Same as LINKS_SUPPORT_URL in ios/Config.xcconfig. */
 export const DEFAULT_SUPPORT_EMAIL = "support@tpcomm.co";
+
+export function parseBuildNumber(value: string | null | undefined): number | null {
+  if (value == null || !/^\d+$/.test(value)) return null;
+  const build = Number(value);
+  return Number.isSafeInteger(build) ? build : null;
+}
+
+const enabledByDefault = (value: string | undefined) => value !== "0" && value?.toLowerCase() !== "false";
 
 export function configFromEnv(env: Record<string, string | undefined> = process.env): Config {
   const port = Number(env.PORT ?? 8000);
@@ -81,6 +93,9 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     workosClientId: env.WORKOS_CLIENT_ID ?? "",
     workosApiKey: env.WORKOS_API_KEY ?? "",
     workosApi: (env.WORKOS_API ?? "https://api.workos.com").replace(/\/+$/, ""),
+    allowOpenSignup: enabledByDefault(env.ALLOW_OPEN_SIGNUP),
+    allowChatInviteLinks: enabledByDefault(env.ALLOW_CHAT_INVITE_LINKS),
+    allowCommentPhotos: enabledByDefault(env.ALLOW_COMMENT_PHOTOS),
     legacyAllowedEmails: (env.ALLOWED_EMAILS ?? "")
       .split(",")
       .map((e) => e.trim().toLowerCase())
@@ -96,6 +111,7 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
       .map((id) => id.trim())
       .filter(Boolean),
     appStoreId: env.APP_STORE_ID?.trim() ?? "",
+    minBuild: parseBuildNumber(env.MIN_BUILD?.trim()) ?? 0,
     apnsTeamId: env.APNS_TEAM_ID?.trim() ?? "",
     apnsTopic: env.APNS_TOPIC?.trim() ?? "",
     apnsKey: env.APNS_KEY_ID?.trim() && env.APNS_KEY_FILE?.trim()

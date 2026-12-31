@@ -1,6 +1,7 @@
 import AuthenticationServices
 import LinksKit
 import OSLog
+import SafariServices
 import SwiftUI
 import TipKit
 import UserNotifications
@@ -27,6 +28,9 @@ final class AppModel {
     private let chatMuteSaves = ChatMuteSaveQueue()
     private(set) var favoriteSaves: Set<Int> = []
     private(set) var isOffline = false
+    private(set) var updateRequired = false
+    private(set) var updateStoreURL: URL?
+    private(set) var updateCheckError: String?
     private(set) var isSigningIn = false
     private(set) var isDeletingAccount = false
 
@@ -63,6 +67,12 @@ final class AppModel {
     var showFeatureTours = false
     /// Swipe Through, while it's open.
     var swipeQueue: SwipeQueue?
+    @ObservationIgnored private weak var inAppBrowser: SFSafariViewController?
+    @ObservationIgnored private var inAppBrowserTask: Task<Void, Never>?
+    @ObservationIgnored private lazy var inAppBrowserDelegate = InAppBrowserDelegate { [weak self] browser in
+        self?.retryTourAfterClosingBrowser(browser)
+    }
+    private var isInAppBrowserOpen: Bool { inAppBrowser?.presentingViewController != nil }
     var shouldPresentFeatureTours: Bool {
         #if DEBUG
         if droppingFeatureTourPresentation { return false }
@@ -70,6 +80,8 @@ final class AppModel {
         return showFeatureTours
     }
     #if DEBUG
+    @ObservationIgnored private var holdAutomaticTourUntilSafariOpens =
+        ProcessInfo.processInfo.environment["LINKS_TEST_HOLD_AUTOMATIC_TOUR_UNTIL_SAFARI_OPENS"] == "1"
     private let holdDroppedFeatureTourForReplay =
         ProcessInfo.processInfo.environment["LINKS_TEST_DROP_FEATURE_TOUR_PRESENTATION"] == "until-replay"
     private var dropNextFeatureTourPresentation =
@@ -105,7 +117,26 @@ final class AppModel {
     private var activityReads = ActivityReadState.load()
 
     var isSignedIn: Bool { token != nil }
-    var client: APIClient { APIClient(token: token) }
+    var client: APIClient {
+        var client = APIClient(token: token)
+        let session = sessionID
+        client.onUpdateRequired = { [weak self] storeURL in
+            guard let self, self.sessionID == session, !Task.isCancelled else { return }
+            self.requireUpdate(storeURL: storeURL)
+        }
+        return client
+    }
+
+    func requireUpdate(storeURL: URL?) {
+        updateStoreURL = storeURL
+        updateRequired = true
+        errorMessage = nil
+    }
+
+    func retryAfterUpdateCheck() async {
+        updateCheckError = nil
+        await loadAccount(retryingUpdate: true)
+    }
     /// The signed-in account, with email (the shared inbox only carries names and avatars).
     private(set) var account: LinkUser? = SessionStore.currentUser
     var me: LinkUser? { account ?? inbox.meUser }
@@ -114,6 +145,8 @@ final class AppModel {
     private(set) var pendingInviteIsOpen = false
     /// Invites I sent that nobody has used yet (the People sheet).
     private(set) var invites: [Invite] = []
+    private(set) var incomingFriendRequests: [IncomingFriendRequest] = []
+    private(set) var outgoingFriendRequests: [OutgoingFriendRequest] = []
 
     /// UI tests launch with LINKS_UI_TESTS=1: no tour, tips or notification prompt to get in their way.
     static let isUITesting: Bool = {
@@ -147,6 +180,9 @@ final class AppModel {
         if ProcessInfo.processInfo.environment["LINKS_COMPLETE_ONBOARDING"] == "1" {
             Onboarding.shared.completeTour()
             tourCompleted = true
+        }
+        if holdAutomaticTourUntilSafariOpens {
+            finishedNotificationPermission = true
         }
         if ProcessInfo.processInfo.environment["LINKS_TEST_OPEN_NEW_LINK_ON_LAUNCH"] == "1" {
             showAddSheet = true
@@ -209,6 +245,7 @@ final class AppModel {
             if !Self.isUITesting { UIApplication.shared.registerForRemoteNotifications() }
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
             // The person closed the sheet.
+        } catch APIError.updateRequired {
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -227,6 +264,7 @@ final class AppModel {
         featureTourRequest = nil
         isProfileOpen = false
         swipeQueue = nil
+        dismissInAppBrowser()
         pushRegistered = false
         registeredToken = nil
         SessionStore.clear()
@@ -243,6 +281,8 @@ final class AppModel {
         notificationSave = nil
         favoriteSaves = []
         invites = []
+        incomingFriendRequests = []
+        outgoingFriendRequests = []
         paths = [:]
         toast = nil
         chat = nil
@@ -258,10 +298,28 @@ final class AppModel {
 
     // MARK: Account
 
-    func loadAccount() async {
+    func loadAccount(retryingUpdate: Bool = false) async {
         let session = sessionID
         let edits = notificationEdits
-        guard isSignedIn, let me = try? await client.me(), session == sessionID else { return }
+        guard isSignedIn || retryingUpdate else { return }
+        let me: MeResponse
+        do {
+            me = try await client.me()
+        } catch APIError.updateRequired {
+            return
+        } catch APIError.signedOut where retryingUpdate && session == sessionID {
+            if isSignedIn { endSession() }
+            clearUpdateRequirement()
+            return
+        } catch {
+            if retryingUpdate, session == sessionID { updateCheckError = error.localizedDescription }
+            return
+        }
+        guard session == sessionID else { return }
+        if retryingUpdate {
+            clearUpdateRequirement()
+            return
+        }
         setAccount(me.user)
         claimable = me.claimable
         if edits == notificationEdits {
@@ -271,6 +329,13 @@ final class AppModel {
                 try? await setNotifications(catchup: .some(catchup))
             }
         }
+        await loadFriendRequests()
+    }
+
+    private func clearUpdateRequirement() {
+        updateRequired = false
+        updateStoreURL = nil
+        errorMessage = nil
     }
 
     private func setNotificationsFromServer(_ settings: NotificationSettings?) {
@@ -397,6 +462,82 @@ final class AppModel {
         await perform { self.invites = try await self.client.invites() }
     }
 
+    func loadFriendRequests() async {
+        let session = sessionID
+        guard isSignedIn, let requests = try? await client.friendRequests(), session == sessionID else { return }
+        incomingFriendRequests = requests.incoming
+        outgoingFriendRequests = requests.outgoing
+    }
+
+    /// Throws so the Add Friend sheet can show validation errors where the person is typing.
+    @discardableResult
+    func sendFriendRequest(email: String) async throws -> OutgoingFriendRequest {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let request = try await client.sendFriendRequest(email: trimmed)
+            outgoingFriendRequests.removeAll { $0.id == request.id }
+            outgoingFriendRequests.insert(request, at: 0)
+            return request
+        } catch APIError.signedOut {
+            endSession()
+            throw APIError.signedOut
+        }
+    }
+
+    func acceptFriendRequest(_ request: IncomingFriendRequest) async throws {
+        let session = sessionID
+        do {
+            let result = try await client.acceptFriendRequest(request.id)
+            guard session == sessionID else { return }
+            incomingFriendRequests = result.incoming
+            outgoingFriendRequests = result.outgoing
+            applyLocally { $0.updating(result.group) }
+            toast = "You and \(request.from.name) are now friends"
+            Task { await refresh() }
+        } catch {
+            await handleFriendRequestActionError(error, session: session)
+            throw error
+        }
+    }
+
+    func declineFriendRequest(_ request: IncomingFriendRequest) async throws {
+        let session = sessionID
+        do {
+            let result = try await client.declineFriendRequest(request.id)
+            guard session == sessionID else { return }
+            incomingFriendRequests = result.incoming
+            outgoingFriendRequests = result.outgoing
+        } catch {
+            await handleFriendRequestActionError(error, session: session)
+            throw error
+        }
+    }
+
+    func cancelFriendRequest(_ request: OutgoingFriendRequest) async throws {
+        let session = sessionID
+        do {
+            let result = try await client.cancelFriendRequest(request.id)
+            guard session == sessionID else { return }
+            incomingFriendRequests = result.incoming
+            outgoingFriendRequests = result.outgoing
+        } catch {
+            await handleFriendRequestActionError(error, session: session)
+            throw error
+        }
+    }
+
+    private func handleFriendRequestActionError(_ error: any Error, session: UUID) async {
+        guard session == sessionID, let error = error as? APIError else { return }
+        switch error {
+        case .signedOut:
+            endSession()
+        case .friendRequestNotPending:
+            await loadFriendRequests()
+        default:
+            break
+        }
+    }
+
     private func acceptInvite(_ invite: String) async {
         await perform {
             let group = try await self.client.acceptInvite(invite)
@@ -488,7 +629,7 @@ final class AppModel {
     // MARK: Sync
 
     func refresh() async {
-        guard isSignedIn else { return }
+        guard isSignedIn, !updateRequired else { return }
         let session = sessionID
         let edits = localEdits
         do {
@@ -507,6 +648,7 @@ final class AppModel {
         } catch is CancellationError {
             // The scene went inactive; not an outage.
         } catch let error as URLError where error.code == .cancelled {
+        } catch APIError.updateRequired {
         } catch APIError.signedOut {
             if session == sessionID { endSession() }
         } catch {
@@ -517,8 +659,9 @@ final class AppModel {
     /// Poll while the app is in the foreground; faster right after adding (previews arrive), and
     /// slower when push notifications bring new links and badge changes.
     func pollWhileActive() async {
-        while !Task.isCancelled {
+        while !Task.isCancelled && !updateRequired {
             await refresh()
+            guard !updateRequired else { return }
             let interval: Duration = if fastPollUntil > .now {
                 .seconds(1.5)
             } else if await pushesArrive() {
@@ -538,7 +681,7 @@ final class AppModel {
     /// Sends the server this phone's APNs token. A failure just leaves polling as it was.
     /// Again each time the app comes to the front until it works, so a failed attempt isn't final.
     func registerDevice(_ deviceToken: String) async {
-        guard isSignedIn, registeredToken != deviceToken else { return }
+        guard isSignedIn, !updateRequired, registeredToken != deviceToken else { return }
         let session = sessionID
         #if DEBUG
         let env = "sandbox"
@@ -558,7 +701,9 @@ final class AppModel {
 
     private func setInbox(_ state: InboxState) {
         guard isSignedIn else { return }
+        let removed = inbox.groups.filter { old in !state.groups.contains { $0.id == old.id } }
         inbox = state
+        for group in removed { ShareSuggestions.forget(group) }
         // Left on another device, or emptied: back to all chats.
         if let chat, state.group(chat) == nil { self.chat = nil }
         InboxSnapshot.save(state)
@@ -747,7 +892,7 @@ final class AppModel {
             requestNotificationPermission()
             return
         }
-        guard isSignedIn, !showTour, featureTourRequest == nil, !showClaimSheet, !showAddSheet, !isProfileOpen, chatSheet == nil, !Self.isUITesting else { return }
+        guard isSignedIn, !showTour, featureTourRequest == nil, !showClaimSheet, !showAddSheet, !isProfileOpen, chatSheet == nil, !isInAppBrowserOpen, !Self.isUITesting else { return }
         startTour()
     }
 
@@ -768,10 +913,14 @@ final class AppModel {
         if isProfileOpen { return "profile open" }
         if chatSheet != nil { return "chat sheet open" }
         if swipeQueue != nil { return "Swipe Through open" }
+        if isInAppBrowserOpen { return "in-app browser open" }
         return nil
     }
 
     private func showFeatureToursIfNeeded() {
+        #if DEBUG
+        if holdAutomaticTourUntilSafariOpens { return }
+        #endif
         if let reason = automaticFeatureTourBlocker {
             tourLog.notice("Deferring feature tour: \(reason, privacy: .public)")
             return
@@ -874,6 +1023,10 @@ final class AppModel {
 
     /// Done or skipped: either way it doesn't come back by itself.
     func finishTour() {
+        // Someone new has nothing to catch up on; a replay leaves unread announcements alone.
+        if !tourCompleted {
+            for tour in FeatureTour.allCases { FeatureTours.shared.markSeen(tour.id) }
+        }
         Onboarding.shared.completeTour()
         tourCompleted = true
         dismissingWelcomeTour = true
@@ -938,7 +1091,7 @@ final class AppModel {
             if inbox.directChat(with: peer) == nil { await refresh() }
             guard session == sessionID else { throw CancellationError() }
             guard let direct = inbox.directChat(with: peer) else {
-                throw APIError.server("Couldn’t find your direct chat. Try again when you’re online.")
+                throw APIError.server("You don’t have a 1-on-1 chat with this person. Add them as a friend first.")
             }
             chat = direct.id
             return
@@ -969,6 +1122,24 @@ final class AppModel {
         let updated = try await chatChange { try await self.client.addMembers(members, to: group.id) }
         let added = members.compactMap { inbox.user($0)?.name }
         toast = "Added \(LinkFormat.names(added)) to \(inbox.title(of: updated))"
+    }
+
+    /// Ends the 1-on-1 direct chat for both sides without blocking or leaving shared groups.
+    func removeFriend(_ person: LinkUser) async {
+        let direct = inbox.directChat(with: person.id)
+        let before = inbox, chatBefore = chat
+        if let direct {
+            if chat == direct.id { chat = nil }
+            applyLocally { $0.leaving(group: direct.id) }
+            ShareSuggestions.forget(direct)
+        }
+        await perform(onFailure: {
+            self.setInbox(before)
+            self.chat = chatBefore
+        }) {
+            try await self.client.removeFriend(person.id)
+            self.toast = "Removed \(person.name)"
+        }
     }
 
     /// Its links leave my lists; the ones I sent stay in the chat for everyone else.
@@ -1111,6 +1282,13 @@ final class AppModel {
         }
     }
 
+    func report(person: LinkUser, reason: ReportReason) async {
+        await perform {
+            try await self.client.report(person: person.id, reason: reason)
+            self.toast = "Reported \(person.name)"
+        }
+    }
+
     /// One-way: I stop seeing their links, marks and reactions. They aren't told.
     func block(_ person: LinkUser, alsoReport: Bool) async {
         applyLocally { $0.blocking(person.id) }
@@ -1130,20 +1308,98 @@ final class AppModel {
         await refresh() // brings their links, marks and reactions back
     }
 
-    /// Opens it in TikTok (or wherever; universal links) and counts it as watched, from a link's
-    /// page or a row's long-press menu. A page stays underneath, with Mark as Not Watched to undo.
-    func open(_ link: SharedLink, with openURL: OpenURLAction) {
+    /// Opens the link and counts it as watched. Its page stays underneath, with Mark as Not Watched to undo.
+    func open(_ link: SharedLink) {
+        let app = UIApplication.shared
         if inbox.isUnwatched(link) {
             // Send the mark before leaving: once TikTok is in front, this app gets suspended.
             // (One short request, well inside the background time iOS grants.)
-            let app = UIApplication.shared
             let background = app.beginBackgroundTask(withName: "Mark watched", expirationHandler: nil)
             Task {
                 await setSeen(link, true)
                 app.endBackgroundTask(background)
             }
         }
-        openURL(link.url)
+        let preference = UserDefaults.standard.string(forKey: LinkBrowser.defaultsKey)
+            .flatMap(LinkBrowser.init(rawValue:)) ?? .inApp
+        let window = app.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.keyWindow != nil }?.keyWindow
+        inAppBrowserTask?.cancel()
+        inAppBrowserTask = Task {
+            guard let url = await preference.fallbackURL(for: link.url, openingExternally: { url, universalLinksOnly in
+                let options: [UIApplication.OpenExternalURLOptionsKey: Any] =
+                    universalLinksOnly ? [.universalLinksOnly: true] : [:]
+                return await app.open(url, options: options)
+            }), !Task.isCancelled, let window, window.isKeyWindow, let root = window.rootViewController else { return }
+            var presenter = root
+            while let presented = presenter.presentedViewController { presenter = presented }
+            guard !(presenter is SFSafariViewController), !presenter.isBeingDismissed else { return }
+            let browser = SFSafariViewController(url: url)
+            browser.delegate = inAppBrowserDelegate
+            inAppBrowser = browser
+            #if DEBUG
+            if holdAutomaticTourUntilSafariOpens {
+                presenter.present(browser, animated: true) {
+                    MainActor.assumeIsolated {
+                        self.holdAutomaticTourUntilSafariOpens = false
+                        self.showTourIfNeeded()
+                    }
+                }
+                return
+            }
+            #endif
+            presenter.present(browser, animated: true)
+        }
+    }
+
+    private func retryTourAfterClosingBrowser(_ browser: SFSafariViewController) {
+        // Safari starts dismissing after it notifies the delegate.
+        DispatchQueue.main.async {
+            let retry: @MainActor () -> Void = {
+                guard self.inAppBrowser === browser else { return }
+                self.inAppBrowser = nil
+                self.showTourIfNeeded()
+            }
+            if let coordinator = browser.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { context in
+                    if !context.isCancelled { MainActor.assumeIsolated { retry() } }
+                }
+            } else {
+                retry()
+            }
+        }
+    }
+
+    private func dismissInAppBrowser(then after: (@MainActor () -> Void)? = nil) {
+        inAppBrowserTask?.cancel()
+        inAppBrowserTask = nil
+        guard let browser = inAppBrowser, let presenter = browser.presentingViewController else {
+            inAppBrowser = nil
+            after?()
+            return
+        }
+        inAppBrowser = nil
+        if browser.isBeingDismissed {
+            if let coordinator = browser.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { _ in
+                    MainActor.assumeIsolated { after?() }
+                }
+            } else {
+                after?()
+            }
+            return
+        }
+        presenter.dismiss(animated: false) {
+            MainActor.assumeIsolated { after?() }
+        }
+    }
+
+    func openAddSheet(prefill: String = "") {
+        swipeQueue = nil
+        addPrefill = prefill
+        dismissInAppBrowser {
+            self.showAddSheet = true
+        }
     }
 
     func handle(_ url: URL) {
@@ -1156,9 +1412,7 @@ final class AppModel {
             // A shared /l/ link, e.g. tapped in Messages: its page, when it's in my inbox.
             showPage { $0.token == token }
         case .add:
-            swipeQueue = nil
-            addPrefill = ""
-            showAddSheet = true
+            openAddSheet()
         case .invite(let invite):
             if token == nil {
                 pendingInvite = invite
@@ -1186,6 +1440,7 @@ final class AppModel {
             }
         case .inbox:
             swipeQueue = nil
+            dismissInAppBrowser()
         case nil:
             break
         }
@@ -1214,9 +1469,17 @@ final class AppModel {
 
     // MARK: Navigation
 
+    func openDirectChat(with person: String) {
+        guard let direct = inbox.directChat(with: person) else { return }
+        tab = .toWatch
+        queueSource = nil
+        showChat(direct.id)
+    }
+
     /// A chat's lists, from a deep link: the tab showing goes back to its list, off any link page.
     private func showChat(_ id: Int) {
         swipeQueue = nil
+        dismissInAppBrowser()
         chat = id
         if tab == .favorites { tab = .toWatch }
         paths[tab] = []
@@ -1230,6 +1493,7 @@ final class AppModel {
     /// A link's page on the tab whose list has it, e.g. from a widget.
     func showPage(_ link: SharedLink) {
         swipeQueue = nil
+        dismissInAppBrowser()
         if let chat, link.groupID != chat { self.chat = nil } // e.g. a push from another chat
         let tab = InboxTab(inbox.home(of: link))
         self.tab = tab
@@ -1265,5 +1529,17 @@ final class AppModel {
             onFailure?()     // offline, the refresh below can't replace an optimistic change
             await refresh()  // refused, the server's copy wins anyway
         }
+    }
+}
+
+private final class InAppBrowserDelegate: NSObject, SFSafariViewControllerDelegate {
+    private let didFinish: @MainActor (SFSafariViewController) -> Void
+
+    init(didFinish: @escaping @MainActor (SFSafariViewController) -> Void) {
+        self.didFinish = didFinish
+    }
+
+    nonisolated func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        MainActor.assumeIsolated { didFinish(controller) }
     }
 }

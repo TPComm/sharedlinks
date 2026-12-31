@@ -24,48 +24,48 @@ final class FeatureTourUITests: XCTestCase {
         XCTAssert(waitForTitle("Make Links Yours"))
         XCTAssert(app.buttons["featureTour.action.profilePhoto"].exists)
         let progress = app.descendants(matching: .any)["featureTour.progress"]
-        XCTAssertEqual(progress.label, "Page 1 of 19")
+        XCTAssertEqual(progress.label, "Page 1 of 23")
         capture("Profile photo action")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Send Today's Links Together"))
         XCTAssert(app.buttons["featureTour.action.rollup"].exists)
-        XCTAssertEqual(progress.label, "Page 2 of 19")
+        XCTAssertEqual(progress.label, "Page 2 of 23")
         capture("Roll-up action")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Links Wrapped"))
-        XCTAssertEqual(progress.label, "Page 3 of 19")
+        XCTAssertEqual(progress.label, "Page 3 of 23")
         capture("Wrapped page")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("See Who Shared It"))
         XCTAssertFalse(app.buttons["featureTour.action.sharedWithYou"].exists)
-        XCTAssertEqual(progress.label, "Page 4 of 19")
+        XCTAssertEqual(progress.label, "Page 4 of 23")
         capture("Shared with You")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Nudge Friends About Links They Haven't Seen"))
-        XCTAssertEqual(progress.label, "Page 5 of 19")
+        XCTAssertEqual(progress.label, "Page 5 of 23")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Swipe Through Your Queue"))
         XCTAssertFalse(app.buttons["featureTour.action.swipeQueue"].exists)
-        XCTAssertEqual(progress.label, "Page 6 of 19")
+        XCTAssertEqual(progress.label, "Page 6 of 23")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("React With Any Emoji"))
-        XCTAssertEqual(progress.label, "Page 7 of 19")
+        XCTAssertEqual(progress.label, "Page 7 of 23")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Save Your Favorites"))
-        XCTAssertEqual(progress.label, "Page 8 of 19")
+        XCTAssertEqual(progress.label, "Page 8 of 23")
         capture("Favorites tour")
         XCTAssert(app.buttons["featureTour.action.favorites"].exists)
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Invite Friends to a Chat"))
         XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Friends can join the chat by opening the link after they’ve created an account.")).firstMatch.exists)
-        XCTAssertEqual(progress.label, "Page 9 of 19")
+        XCTAssertEqual(progress.label, "Page 9 of 23")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Get a Daily Catch-Up"))
-        XCTAssertEqual(progress.label, "Page 10 of 19")
+        XCTAssertEqual(progress.label, "Page 10 of 23")
         capture("Daily catch-up")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Catch Up in Activity"))
-        XCTAssertEqual(progress.label, "Page 11 of 19")
+        XCTAssertEqual(progress.label, "Page 11 of 23")
         XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Tap the bell to see comments, reactions and seen marks")).firstMatch.exists)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Activity tour"
@@ -73,32 +73,46 @@ final class FeatureTourUITests: XCTestCase {
         add(screenshot)
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Let Friends Know You're Caught Up"))
-        XCTAssertEqual(progress.label, "Page 12 of 19")
+        XCTAssertEqual(progress.label, "Page 12 of 23")
         XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "caught up across your chats")).firstMatch.exists)
         capture("Sender catch-up")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Invite Friends With Apple Wallet"))
-        XCTAssertEqual(progress.label, "Page 13 of 19")
+        XCTAssertEqual(progress.label, "Page 13 of 23")
         XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Friends can scan its QR code")).firstMatch.exists)
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Sort and Filter Your Queue"))
-        XCTAssertEqual(progress.label, "Page 14 of 19")
+        XCTAssertEqual(progress.label, "Page 14 of 23")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Add Photos to Comments"))
-        XCTAssertEqual(progress.label, "Page 15 of 19")
+        XCTAssertEqual(progress.label, "Page 15 of 23")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Retry Failed Shares"))
         XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Profile → Drafts")).firstMatch.exists)
-        XCTAssertEqual(progress.label, "Page 16 of 19")
+        XCTAssertEqual(progress.label, "Page 16 of 23")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Send Links to Another Chat"))
-        XCTAssertEqual(progress.label, "Page 17 of 19")
+        XCTAssertEqual(progress.label, "Page 17 of 23")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Search by Sender and Date"))
-        XCTAssertEqual(progress.label, "Page 18 of 19")
+        XCTAssertEqual(progress.label, "Page 18 of 23")
         app.buttons["featureTour.continue"].tap()
         XCTAssert(waitForTitle("Find Any Chat"))
-        XCTAssertEqual(progress.label, "Page 19 of 19")
+        XCTAssertEqual(progress.label, "Page 19 of 23")
+        app.buttons["featureTour.continue"].tap()
+        XCTAssert(waitForTitle("Open Links Without Leaving"))
+        XCTAssertEqual(progress.label, "Page 20 of 23")
+        app.buttons["featureTour.continue"].tap()
+        XCTAssert(waitForTitle("Change Your App Icon"))
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Profile → Settings → App Icon")).firstMatch.exists)
+        XCTAssertEqual(progress.label, "Page 21 of 23")
+        app.buttons["featureTour.continue"].tap()
+        XCTAssert(waitForTitle("Add & Remove Friends"))
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Profile → People → Add Friend")).firstMatch.exists)
+        XCTAssertEqual(progress.label, "Page 22 of 23")
+        app.buttons["featureTour.continue"].tap()
+        XCTAssert(waitForTitle("Message, Block or Report Someone"))
+        XCTAssertEqual(progress.label, "Page 23 of 23")
         app.buttons["featureTour.done"].tap()
         XCTAssert(app.tabBars.buttons["Queue"].waitForExistence(timeout: 20))
 
@@ -158,6 +172,9 @@ final class FeatureTourUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Retry Failed Shares"].exists)
         XCTAssertFalse(app.staticTexts["Search by Sender and Date"].exists)
         XCTAssertFalse(app.staticTexts["Find Any Chat"].exists)
+        XCTAssertFalse(app.staticTexts["Open Links Without Leaving"].exists)
+        XCTAssertFalse(app.staticTexts["Add & Remove Friends"].exists)
+        XCTAssertFalse(app.staticTexts["Message, Block or Report Someone"].exists)
     }
 
     func testRecoversAutomaticallyWhenPresentationDoesNotAppear() {
@@ -213,8 +230,31 @@ final class FeatureTourUITests: XCTestCase {
         XCTAssert(app.buttons["featureTour.skip"].waitForNonExistence(timeout: 20))
     }
 
+    func testFeatureTourResumesAfterClosingInAppSafari() throws {
+        let link = try server.add("https://links-e2e.invalid/\(UUID().uuidString.lowercased())", as: server.friend)
+        defer { try? server.delete(link.id, as: server.friend) }
+        launch(reset: true, holdAutomaticTourUntilSafariOpens: true)
+
+        let row = app.collectionViews["links.toWatch"].buttons["link.\(link.id)"]
+        XCTAssert(row.waitForExistence(timeout: 20), "the link did not appear in Queue")
+        row.tap()
+        let watch = app.buttons["linkPage.watch"]
+        XCTAssert(watch.waitForExistence(timeout: 10), "the link page did not open")
+        watch.tap()
+
+        let close = app.buttons["Close"]
+        XCTAssert(close.waitForExistence(timeout: 30), "the in-app browser did not open")
+        XCTAssertFalse(app.buttons["featureTour.skip"].exists, "the feature tour opened over Safari")
+        close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssert(close.waitForNonExistence(timeout: 10), "the in-app browser did not close")
+
+        XCTAssert(waitForTitle("Make Links Yours"), "the automatic feature tour did not resume after closing Safari")
+        app.buttons["featureTour.skip"].tap()
+        XCTAssert(app.buttons["featureTour.skip"].waitForNonExistence(timeout: 20))
+    }
+
     private func launch(reset: Bool, dropPresentation: String? = nil, openNewLink: Bool = false,
-                        swipeQueueLinkID: Int? = nil) {
+                        swipeQueueLinkID: Int? = nil, holdAutomaticTourUntilSafariOpens: Bool = false) {
         app.launchEnvironment = [
             "LINKS_TEST_NOTIFICATION_TIMEOUT_SECONDS": "150",
             "LINKS_SERVER_URL": server.url.absoluteString,
@@ -226,6 +266,7 @@ final class FeatureTourUITests: XCTestCase {
         app.launchEnvironment["LINKS_TEST_DROP_FEATURE_TOUR_PRESENTATION"] = dropPresentation
         if openNewLink { app.launchEnvironment["LINKS_TEST_OPEN_NEW_LINK_ON_LAUNCH"] = "1" }
         if let swipeQueueLinkID { app.launchEnvironment["LINKS_TEST_OPEN_SWIPE_QUEUE_ON_LAUNCH"] = String(swipeQueueLinkID) }
+        if holdAutomaticTourUntilSafariOpens { app.launchEnvironment["LINKS_TEST_HOLD_AUTOMATIC_TOUR_UNTIL_SAFARI_OPENS"] = "1" }
         app.prepareToQuit()
         app.launch()
     }

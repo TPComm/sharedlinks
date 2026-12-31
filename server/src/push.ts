@@ -76,6 +76,7 @@ export class Pusher {
   private conns = new Map<string, { session: http2.ClientHttp2Session; lastUsed: number; timer: Timer }>();
   private badgeTimers = new Map<string, { timer: Timer; done: () => void }>();
   private pendingActivity = new Map<string, PendingActivity>();
+  private friendRequestSent = new Map<string, number>();
   private badgeDelayMs: number;
   private activityDelayMs: number;
   private retryDelayMs: number;
@@ -190,6 +191,39 @@ export class Pusher {
         },
         link_id: comment.link_id, group_id: comment.group_id, comment_id: commentId,
       }))));
+  }
+
+  /** Someone sent a friend request by email (at most one alert per requester/recipient pair per 24h). */
+  async friendRequest(requesterId: string, recipientId: string) {
+    const at = now();
+    const key = `${requesterId}\0${recipientId}`;
+    const last = this.friendRequestSent.get(key);
+    if (last !== undefined && at - last < 86_400) return;
+    if (this.friendRequestSent.size > 1000) {
+      for (const [k, t] of this.friendRequestSent) if (at - t >= 86_400) this.friendRequestSent.delete(k);
+    }
+    const requester = this.db.query("SELECT name FROM users WHERE id = ?").get(requesterId) as { name: string } | null;
+    if (!requester) return;
+    this.friendRequestSent.set(key, at);
+    await this.toPerson(recipientId, "alert", (badge) => this.fit({
+      aps: {
+        alert: { title: requester.name, body: ["sent you a friend request", null, ""] as const },
+        badge, sound: "default", "thread-id": "links-friends",
+      },
+    }));
+  }
+
+  /** Someone accepted a friend request: opens their new 1-on-1 chat on tap. */
+  async friendRequestAccepted(accepterId: string, requesterId: string, groupId: number) {
+    const accepter = this.db.query("SELECT name FROM users WHERE id = ?").get(accepterId) as { name: string } | null;
+    if (!accepter) return;
+    await this.toPerson(requesterId, "alert", (badge) => this.fit({
+      aps: {
+        alert: { title: accepter.name, body: ["accepted your friend request", null, ""] as const },
+        badge, sound: "default", "thread-id": threadId(groupId, 0),
+      },
+      group_id: groupId,
+    }));
   }
 
   /**

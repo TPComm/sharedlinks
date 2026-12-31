@@ -5,7 +5,8 @@ import SwiftUI
 /// Add a stable case in display order, its page content below, and a UI test assertion.
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
-    case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher
+    case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
+    case appIcon, friendRequests, personSheet
 
     var id: String { rawValue }
 
@@ -97,6 +98,22 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .chatSwitcher:
             Page(symbol: "bubble.left.and.bubble.right", title: "Find Any Chat",
                  body: "The chat menu shows recent chats. Tap Chats… to find a person or group. Tap a chat to switch to it, or its info button for details.",
+                 action: nil)
+        case .linkBrowser:
+            Page(symbol: "safari", title: "Open Links Without Leaving",
+                 body: "Links still open in their own apps when available. Otherwise, they open right here. To use your default browser instead, go to Profile → Settings → Open links in.",
+                 action: nil)
+        case .appIcon:
+            Page(symbol: "app", title: "Change Your App Icon",
+                 body: "Go to Profile → Settings → App Icon to try the pink-and-yellow Colorful icon. Choose Default any time to go back to grey and green.",
+                 action: nil)
+        case .friendRequests:
+            Page(symbol: "person.badge.plus", title: "Add & Remove Friends",
+                 body: "Go to Profile → People → Add Friend to request existing users by email or share an invite link. Swipe on a friend or open Chat Info to remove them and end your 1-on-1 chat without blocking.",
+                 action: nil)
+        case .personSheet:
+            Page(symbol: "person.crop.circle", title: "Message, Block or Report Someone",
+                 body: "Tap a name in comments, reactions, Seen By or People, or press and hold an Activity row. From there you can open your 1-on-1 chat, block or report someone. They aren't told when you block or report them.",
                  action: nil)
         }
     }

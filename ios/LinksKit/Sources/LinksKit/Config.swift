@@ -2,6 +2,13 @@ import Foundation
 
 /// Values every target reads from its own Info.plist, which gets them from `Config.xcconfig`.
 public enum LinksConfig {
+    public static var buildNumber: String? {
+        #if DEBUG
+        if let build = ProcessInfo.processInfo.environment["LINKS_TEST_BUILD"] { return build }
+        #endif
+        return Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    }
+
     /// Where the Links API (server.py) runs.
     public static var serverURL: URL {
         #if DEBUG

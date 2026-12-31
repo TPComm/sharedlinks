@@ -403,11 +403,55 @@ struct APIClientErrorTests {
         await #expect(throws: error) { try await server.client().turnOffChatInviteLink(groupID: 5) }
     }
 
+    @Test(arguments: [404, 503]) func friendRequestActionsDistinguishMissingRequests(_ status: Int) async {
+        let message = "Request unavailable."
+        let server = StubServer(always: .json(#"{"error":"\#(message)"}"#, status: status))
+        let error: APIError = status == 404 ? .friendRequestNotPending(message) : .server(message)
+        await #expect(throws: error) { try await server.client().acceptFriendRequest(7) }
+        await #expect(throws: error) { try await server.client().declineFriendRequest(7) }
+        await #expect(throws: error) { try await server.client().cancelFriendRequest(7) }
+        #expect(server.requests.map(\.method) == ["POST", "POST", "DELETE"])
+        #expect(server.requests.map { $0.url.path() } == [
+            "/api/friend-requests/7/accept", "/api/friend-requests/7/decline", "/api/friend-requests/7",
+        ])
+    }
+
     @Test func unauthorizedMeansSignedOut() async {
         let server = StubServer(always: .json(#"{"error": "Sign in to continue."}"#, status: 401))
         await #expect(throws: APIError.signedOut) { try await server.client().state() }
         await #expect(throws: APIError.signedOut) { try await server.client().delete(1) }
         await #expect(throws: APIError.signedOut) { try await server.client().deleteAccount() }
+    }
+
+    @Test func buildHeaderIsSentOnlyWhenPresent() async {
+        let server = StubServer(always: .json("{}", status: 401))
+        var client = server.client()
+        for build in ["25", "", nil] as [String?] {
+            client.buildNumber = build
+            await #expect(throws: APIError.signedOut) { try await client.me() }
+        }
+        #expect(server.requests.map { $0.header("X-Links-Build") } == ["25", nil, nil])
+    }
+
+    @Test func upgradeRequiredReturnsTheStoreURLAndNotifiesTheApp() async {
+        let storeURL = URL(string: "https://apps.apple.com/app/id123456789")
+        let server = StubServer(always: .json(
+            #"{"code":"update_required","minBuild":25,"storeUrl":"https://apps.apple.com/app/id123456789"}"#, status: 426
+        ))
+        await confirmation("notifies the app about a required update") { notified in
+            var client = server.client()
+            client.onUpdateRequired = { url in
+                #expect(url == storeURL)
+                notified()
+            }
+            await #expect(throws: APIError.updateRequired(storeURL: storeURL)) { try await client.me() }
+        }
+    }
+
+    @Test(arguments: ["{}", #"{"storeUrl":null}"#, ""])
+    func upgradeRequiredCanOmitTheStoreURL(_ body: String) async {
+        let server = StubServer(always: .json(body, status: 426))
+        await #expect(throws: APIError.updateRequired(storeURL: nil)) { try await server.client().me() }
     }
 
     @Test func nudgeCooldownMessageReachesTheUser() async {
