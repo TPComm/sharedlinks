@@ -785,7 +785,7 @@ describe("invites", () => {
     const db = new Database(join(dataDir, "links.db"));
     db.run("INSERT INTO users (id, email, name, created_at) VALUES ('user_01OUTSIDER', 'out@else.test', 'Outsider', 1)");
     const outsider = "o".repeat(43);
-    db.run("INSERT INTO sessions VALUES (?, 'user_01OUTSIDER', ?, ?)",
+    db.run("INSERT INTO sessions (token_hash, user_id, created_at, last_used) VALUES (?, 'user_01OUTSIDER', ?, ?)",
       [new Bun.CryptoHasher("sha256").update(outsider).digest("hex"), Date.now() / 1000, Date.now() / 1000]);
     const linkId = (db.query("SELECT id FROM links ORDER BY id LIMIT 1").get() as { id: number }).id;
     db.close();
@@ -886,7 +886,7 @@ describe("links", () => {
     const db = new Database(join(dataDir, "links.db"), { readonly: true });
     const { sql } = db.query("SELECT sql FROM sqlite_master WHERE name = 'links'").get() as { sql: string };
     expect(sql).toContain("AUTOINCREMENT");
-    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(27);
+    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(28);
     db.close();
     const { data } = await call("/api/state", { token });
     expect(data.links.map((l: any) => l.url)).toContain("https://de.wikipedia.org/wiki/M%C3%BCnchen");

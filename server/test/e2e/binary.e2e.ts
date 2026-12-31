@@ -14,6 +14,7 @@ import { basename, join } from "node:path";
 import {
   killAll, locateBinary, pkce, request, runProcess, s256, startEgressTrap, startServer, until, withLogs, type Server,
 } from "./harness.ts";
+import { fakeApns } from "../apns-fixture.ts";
 import { seedEveryoneMember } from "../unit/helpers.ts";
 import { unzipPass, walletEnv } from "../wallet-fixtures.ts";
 
@@ -144,6 +145,75 @@ e2e("an enabled build floor rejects old clients before authentication", async ()
     expect((await fetch(`${server.url}/healthz`)).status).toBe(200);
   } finally {
     await server.stop();
+  }
+});
+
+e2e("the admin panel signs in through WorkOS and sends a push only to matching builds", async () => {
+  const dataDir = join(tmp, "admin");
+  const apns = await fakeApns(tmp);
+  const server = await startServer("admin push", binary, {
+    cwd, env: env({ ...apns.env, DATA_DIR: dataDir, ADMIN_EMAILS: " Alice@Example.COM ", CATCHUP_INTERVAL_MS: "0" }),
+  });
+  try {
+    const get = (path: string, cookie?: string) => fetch(new URL(path, server.url), {
+      redirect: "manual", headers: cookie ? { Cookie: cookie } : undefined,
+    });
+    const cookiePair = (header: string) => header.split(";")[0]!;
+    async function signInAdmin(person: string) {
+      const login = await get("/admin/login");
+      expect(login.status).toBe(302);
+      const authorize = new URL(login.headers.get("location")!);
+      authorize.searchParams.set("e2e_user", person);
+      const auth = await fetch(authorize, { redirect: "manual" });
+      expect(auth.status).toBe(302);
+      const callback = new URL(auth.headers.get("location")!);
+      expect(callback.origin).toBe(PUBLIC_URL);
+      return get(callback.pathname + callback.search, cookiePair(login.headers.getSetCookie()[0]!));
+    }
+
+    expect(await (await get("/admin")).text()).toContain('href="/admin/login"');
+    expect((await get("/admin/api/push/preview")).status).toBe(401);
+    expect((await signInAdmin("bob")).status).toBe(403);
+    const callback = await signInAdmin("alice");
+    expect(callback.status).toBe(302);
+    expect(callback.headers.get("location")).toBe("/admin");
+    const cookie = cookiePair(callback.headers.getSetCookie()[1]!);
+    expect(await (await get("/admin", cookie)).text()).toContain("Send an update push");
+
+    const older = "a".repeat(64), newer = "b".repeat(64);
+    for (const [token, build] of [[older, "10"], [newer, "12"]] as const) {
+      const session = await cli(dataDir, "mint-session", `reader${build}@example.com`);
+      expect(session.code, session.logs()).toBe(0);
+      const registered = await fetch(new URL("/api/devices", server.url), {
+        method: "POST", headers: {
+          Authorization: `Bearer ${session.stdout.trim()}`, "X-Links-Build": build, "Content-Type": "application/json",
+        }, body: JSON.stringify({ token, env: "production" }),
+      });
+      expect(registered.status).toBe(200);
+    }
+    expect(await (await get("/admin/api/push/preview", cookie)).json())
+      .toEqual({ devices: 2, users: 2, pushEnabled: true, olderThanBuild: null });
+    expect(await (await get("/admin/api/push/preview?olderThanBuild=12", cookie)).json())
+      .toEqual({ devices: 1, users: 1, pushEnabled: true, olderThanBuild: 12 });
+    const alert = { title: "New version available", body: "Update to the latest Links from the App Store." };
+    const sent = await fetch(new URL("/admin/api/push", server.url), {
+      method: "POST", headers: { Cookie: cookie, Origin: PUBLIC_URL, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...alert, olderThanBuild: 12 }),
+    });
+    expect(sent.status).toBe(200);
+    expect(await sent.json()).toEqual({ matched: 1, users: 1, sent: 1, failed: 0, pushEnabled: true });
+    expect(apns.received).toEqual([{
+      path: `/3/device/${older}`, type: "alert", priority: "10",
+      payload: { aps: { alert, badge: 0, sound: "default" } },
+    }]);
+    const logout = await fetch(new URL("/admin/logout", server.url), {
+      method: "POST", headers: { Cookie: cookie, Origin: PUBLIC_URL }, redirect: "manual",
+    });
+    expect(logout.status).toBe(302);
+    expect((await get("/admin/api/push/preview", cookie)).status).toBe(401);
+  } finally {
+    await server.stop();
+    apns.stop();
   }
 });
 
@@ -650,7 +720,7 @@ describe("a day with Links", () => {
     const snapshot = new Database(file, { readonly: true });
     try {
       expect(snapshot.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
-      expect(snapshot.query("PRAGMA user_version").get()).toEqual({ user_version: 27 });
+      expect(snapshot.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
       expect(snapshot.query("SELECT id, url FROM links ORDER BY id").all())
         .toEqual(live.links.map((l: any) => ({ id: l.id, url: l.url })).sort((a: any, b: any) => a.id - b.id));
       expect(snapshot.query("SELECT name FROM users WHERE id = ?").get(alice.id)).toEqual({ name: "Ally A" });
@@ -741,10 +811,10 @@ describe("upgrading a database from the web-app days (v0)", () => {
     if (server?.running) await server.stop();
   });
 
-  e2e("migrates to user_version 27 and keeps the history under legacy people", async () => {
+  e2e("migrates to user_version 28 and keeps the history under legacy people", async () => {
     const db = new Database(join(dataDir, "links.db"), { readonly: true });
     try {
-      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 27 });
+      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
       expect((db.query("SELECT sql FROM sqlite_master WHERE name = 'links'").get() as { sql: string }).sql).toContain("AUTOINCREMENT");
       expect(db.query("SELECT name FROM sqlite_master WHERE name = 'people'").get()).toBeNull();
     } finally {

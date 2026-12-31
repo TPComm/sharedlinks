@@ -11,7 +11,7 @@ import { type Accounts, publicUser } from "./accounts.ts";
 import type { ApnsEnv, Config } from "./config.ts";
 import { localClock } from "./catchup.ts";
 import { now, SHARED_SENDER_LINK, UNSEEN_LINK, type UserRow } from "./db.ts";
-import { clip, clipText } from "./links.ts";
+import { BadRequest, clip, clipText } from "./links.ts";
 
 /** Same nouns as `Platform.noun` in ios/LinksKit/Sources/LinksKit/Models.swift, mid-sentence. */
 const NOUNS: Record<string, string> = {
@@ -411,13 +411,49 @@ export class Pusher {
 
   /** Devices of live sessions (used within SESSION_DAYS) whose owner is still a member. */
   devices(person: string): Device[] {
+    return this.liveDevices("AND d.user_id = ?", [person]);
+  }
+
+  private liveDevices(filter: string, args: (string | number)[]): Device[] {
     const rows = this.db.query(
       `SELECT d.token, d.env, d.updated_at, d.user_id, s.last_used FROM device_tokens d
          JOIN sessions s ON s.token_hash = d.session_hash JOIN users u ON u.id = d.user_id
-         WHERE d.user_id = ? AND d.kind = 'app' AND u.member = 1`,
-    ).all(person) as (Device & { last_used: number })[];
+         WHERE d.kind = 'app' AND u.member = 1 ${filter}`,
+    ).all(...args) as (Device & { last_used: number })[];
     return rows.filter((r) => this.accounts.isLive(r.last_used))
       .map(({ token, env, updated_at, user_id }) => ({ token, env, updated_at, user_id }));
+  }
+
+  private broadcastDevices(olderThanBuild: number | null): Device[] {
+    return olderThanBuild === null ? this.liveDevices("", [])
+      : this.liveDevices("AND (s.last_build IS NULL OR s.last_build < ?)", [olderThanBuild]);
+  }
+
+  previewBroadcast(olderThanBuild: number | null = null) {
+    const devices = this.broadcastDevices(olderThanBuild);
+    return { devices: devices.length, users: new Set(devices.map((d) => d.user_id)).size, pushEnabled: this.enabled };
+  }
+
+  async broadcast({ title, body, olderThanBuild = null }: { title: string; body: string; olderThanBuild?: number | null }) {
+    const payload = (badge: number) => ({ aps: { alert: { title, body }, badge, sound: "default" } });
+    if (size(payload(Number.MAX_SAFE_INTEGER)) > MAX_PAYLOAD) throw new BadRequest("The notification is too long.");
+    const devices = this.broadcastDevices(olderThanBuild);
+    const users = new Set(devices.map((d) => d.user_id));
+    const result = { matched: devices.length, users: users.size, sent: 0, failed: 0, pushEnabled: this.enabled };
+    if (!this.enabled) return result;
+    const bodies = new Map([...users].map((id) => [id, JSON.stringify(payload(this.toWatch(id)))]));
+    for (let i = 0; i < devices.length; i += 10) {
+      await Promise.all(devices.slice(i, i + 10).map(async (device) => {
+        try {
+          if (this.stillRegistered(device) && await this.sendToDevice(device, "alert", bodies.get(device.user_id)!)) result.sent++;
+          else result.failed++;
+        } catch (e) {
+          console.error(`push ${device.token.slice(0, 8)}…: ${e}`);
+          result.failed++;
+        }
+      }));
+    }
+    return result;
   }
 
   private async toPerson(person: string, type: PushType, payload: (badge: number) => unknown) {
@@ -447,18 +483,22 @@ export class Pusher {
 
   // MARK: Sending
 
-  /** One notification to one device, handling APNs' answer. */
   async send(device: Device, type: PushType, body: string) {
+    await this.sendToDevice(device, type, body);
+  }
+
+  /** Whether APNs accepted the notification. */
+  private async sendToDevice(device: Device, type: PushType, body: string): Promise<boolean> {
     let env = device.env;
     let retried = { env: false, jwt: false, rate: false };
     for (let attempt = 0; ; attempt++) {
-      if (attempt && !this.stillRegistered(device)) return;
+      if (attempt && !this.stillRegistered(device)) return false;
       const res = await this.request(env, device.token, type, body);
       if (res.status === 200) {
         if (env !== device.env) {
           this.db.run("UPDATE device_tokens SET env = ? WHERE token = ? AND updated_at = ?", [env, device.token, device.updated_at]);
         }
-        return;
+        return true;
       }
       const reason = res.reason;
       const short = `${device.token.slice(0, 8)}…`;
@@ -466,19 +506,19 @@ export class Pusher {
         // Unless the app registered it again after APNs found it invalid.
         const at = (res.timestamp ?? Date.now()) / 1000;
         this.db.run("DELETE FROM device_tokens WHERE token = ? AND updated_at <= ?", [device.token, at]);
-        return;
+        return false;
       }
       if (reason === "BadDeviceToken") {
         const other: ApnsEnv = env === "production" ? "sandbox" : "production";
         if (!retried.env) { retried.env = true; env = other; continue; }
         this.forget(device, `push ${short}: BadDeviceToken`);
-        return;
+        return false;
       }
-      if (reason === "DeviceTokenNotForTopic") { this.forget(device, `push ${short}: DeviceTokenNotForTopic (is APNS_TOPIC the app's bundle id?)`); return; }
+      if (reason === "DeviceTokenNotForTopic") { this.forget(device, `push ${short}: DeviceTokenNotForTopic (is APNS_TOPIC the app's bundle id?)`); return false; }
       if (reason === "ExpiredProviderToken" && !retried.jwt) { retried.jwt = true; this.jwt = null; continue; }
       if (res.status === 429 && !retried.rate) { retried.rate = true; await Bun.sleep(this.retryDelayMs); continue; }
       console.error(`push ${short}: APNs ${env} said ${res.status} ${reason ?? ""}`.trim());
-      return;
+      return false;
     }
   }
 

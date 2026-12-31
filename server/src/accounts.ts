@@ -463,6 +463,12 @@ export class Accounts {
     this.db.run("DELETE FROM sessions WHERE token_hash = ?", [sha256(token)]);
   }
 
+  isAdmin(userId: string): boolean {
+    const row = this.db.query("SELECT email FROM users WHERE id = ? AND email_verified = 1")
+      .get(userId) as { email: string | null } | null;
+    return !!row?.email && this.config.adminEmails.includes(row.email.toLowerCase());
+  }
+
   /**
    * "That was me": move a pre-sign-in person's links, seen marks, reactions, and the blocks and
    * reports on them onto this account. A block of themselves fails the CHECK, so it's skipped and
@@ -613,7 +619,7 @@ export class Accounts {
   }
 
   /** Exchange an AuthKit authorization code (PKCE) for the WorkOS user, then start our own session. */
-  async signIn(code: string, codeVerifier: string, userAgent: string, inviteToken = "") {
+  async signIn(code: string, codeVerifier: string, userAgent: string, inviteToken = "", adminOnly = false) {
     if (!this.config.workosClientId) throw new AuthError("Sign-in isn't set up on the server (WORKOS_CLIENT_ID).", 503);
     if (!code || !codeVerifier) throw new AuthError("Missing authorization code.", 400);
     const body: Record<string, string> = {
@@ -639,6 +645,9 @@ export class Accounts {
     const user = data.user as { id: string; email?: string; email_verified?: boolean; first_name?: string;
                                 profile_picture_url?: string | null };
     const email = user.email ?? "";
+    if (adminOnly && (!user.email_verified || !this.config.adminEmails.includes(email.toLowerCase()))) {
+      throw new AuthError("This account doesn't have admin access.", 403);
+    }
     // A WorkOS name with a listed word doesn't stop the sign-in: the next name in line is used.
     const name = [user.first_name, titleCase((email.split("@")[0] ?? "").replace(/\./g, " "))]
       .find((n) => n && this.allowsName(n)) ?? "Someone";

@@ -24,6 +24,7 @@ export interface Config {
   /** Optional: with PKCE the code exchange works without it. */
   workosApiKey: string;
   workosApi: string;
+  adminEmails: string[];
   allowOpenSignup: boolean;
   allowChatInviteLinks: boolean;
   allowCommentPhotos: boolean;
@@ -93,6 +94,7 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     workosClientId: env.WORKOS_CLIENT_ID ?? "",
     workosApiKey: env.WORKOS_API_KEY ?? "",
     workosApi: (env.WORKOS_API ?? "https://api.workos.com").replace(/\/+$/, ""),
+    adminEmails: (env.ADMIN_EMAILS ?? "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean),
     allowOpenSignup: enabledByDefault(env.ALLOW_OPEN_SIGNUP),
     allowChatInviteLinks: enabledByDefault(env.ALLOW_CHAT_INVITE_LINKS),
     allowCommentPhotos: enabledByDefault(env.ALLOW_COMMENT_PHOTOS),

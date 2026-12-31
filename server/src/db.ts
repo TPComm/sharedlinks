@@ -230,6 +230,7 @@ export function openDatabase(dataDir: string, legacyAllowedEmails: string[] = []
   migrateToV25(db);
   migrateToV26(db);
   migrateToV27(db);
+  migrateToV28(db);
   db.transaction(() => {
     const update = db.query("UPDATE links SET share_token = ? WHERE id = ? AND share_token IS NULL");
     for (const row of db.query("SELECT id FROM links WHERE share_token IS NULL").all() as { id: number }[]) {
@@ -373,6 +374,17 @@ function migrateToV27(db: Database) {
       );
       PRAGMA user_version = 27;
     `);
+  })();
+}
+
+function migrateToV28(db: Database) {
+  const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
+  if (user_version >= 28) return;
+  db.transaction(() => {
+    if (!db.query("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'last_build'").get()) {
+      db.exec("ALTER TABLE sessions ADD COLUMN last_build INTEGER");
+    }
+    db.exec("PRAGMA user_version = 28");
   })();
 }
 
