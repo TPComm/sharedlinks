@@ -97,8 +97,11 @@ struct ProfilePhotoCropView: View {
     }
 
     private func adjustCrop(scaleBy: Double = 0, xBy: Double = 0, yBy: Double = 0) {
-        crop = clamped(ProfilePhoto.Crop(scale: min(5, max(1, crop.scale + scaleBy)),
-                                       offsetX: crop.offsetX + xBy, offsetY: crop.offsetY + yBy))
+        let nextScale = min(5, max(1, crop.scale + scaleBy))
+        let ratio = nextScale / crop.scale
+        crop = clamped(ProfilePhoto.Crop(scale: nextScale,
+                                         offsetX: crop.offsetX * ratio + xBy,
+                                         offsetY: crop.offsetY * ratio + yBy))
     }
 
     private func framingFor(side: CGFloat, pinch: MagnifyGesture.Value?, drag: DragGesture.Value?) -> ProfilePhoto.Crop {
