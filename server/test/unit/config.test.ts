@@ -17,6 +17,7 @@ describe("configFromEnv", () => {
       allowOpenSignup: true,
       allowChatInviteLinks: true,
       allowCommentPhotos: true,
+      rateLimitMultiplier: 1,
       legacyAllowedEmails: [],
       allowPrivateNetwork: false,
       logRequests: true,
@@ -38,6 +39,14 @@ describe("configFromEnv", () => {
     expect(configFromEnv({ MIN_BUILD: " 25 " }).minBuild).toBe(25);
     for (const value of ["", "-1", "2.5", "2e1", "0x20", "invalid", "9007199254740992"]) {
       expect(configFromEnv({ MIN_BUILD: value }).minBuild).toBe(0);
+    }
+  });
+
+  test("RATE_LIMIT_MULTIPLIER allows zero and positive fractions, and falls back to 1", () => {
+    expect(configFromEnv({ RATE_LIMIT_MULTIPLIER: "0" }).rateLimitMultiplier).toBe(0);
+    expect(configFromEnv({ RATE_LIMIT_MULTIPLIER: " 0.25 " }).rateLimitMultiplier).toBe(0.25);
+    for (const value of ["", " ", "-1", "invalid", "Infinity"]) {
+      expect(configFromEnv({ RATE_LIMIT_MULTIPLIER: value }).rateLimitMultiplier).toBe(1);
     }
   });
 

@@ -255,6 +255,10 @@ A build that doesn't come up healthy is rolled back automatically; the last good
 `links-server.prev`. Re-running `setup.sh` only changes the settings you pass. The OS and Caddy patch themselves; Bun's
 runtime is inside the binary, so run `bun upgrade && deploy/deploy.sh …` about once a month.
 
+The [Healthz uptime check](https://github.com/TPComm/sharedlinks/actions/workflows/uptime.yml)
+probes `https://links.tpcomm.co/healthz` from GitHub Actions every 15 minutes and fails if it
+doesn't get HTTP 200 with `ok` after retries. You can run it manually from the Actions tab.
+
 **Server kill switches:** all three features are on by default. Set the corresponding variable to
 `0` or `false` (case-insensitive) in `/etc/links/links.env` and restart `links.service`. You can
 also pass these variables to `deploy/setup.sh`. Set a value to `1` to turn the feature back on.
@@ -264,6 +268,22 @@ also pass these variables to `deploy/setup.sh`. Set a value to `1` to turn the f
 | `ALLOW_OPEN_SIGNUP` | New users need a valid personal or Wallet invite. Existing members can still sign in. |
 | `ALLOW_CHAT_INVITE_LINKS` | Reusable chat invite links can't be created, rotated, or opened, but chat members can still delete existing links. Links that aren't deleted work again when re-enabled. Personal and Wallet invites are unaffected. |
 | `ALLOW_COMMENT_PHOTOS` | New photo comments are refused. Text comments and existing photos still work. |
+
+**API rate limits:** `RATE_LIMIT_MULTIPLIER` scales the limits below (default `1`;
+`0` disables them). Set it in `/etc/links/links.env` and restart `links.service`, or pass it to
+`deploy/setup.sh`. Scaled limits round down, with a minimum of one request when enabled.
+
+| Action | Window | Per account | Per IP |
+| --- | --- | --- | --- |
+| Send links | 10 minutes | 60 | 120 |
+| Post comments | 10 minutes | 120 | 240 |
+| Upload profile or comment photos | 10 minutes | 30 | 60 |
+| File reports | 1 hour | 20 | 40 |
+| Create or accept invites, create or rotate chat invite links, send friend requests, reset Wallet invites | 10 minutes | 30 | 60 |
+| Sign in (authorize, callback, and token exchange share one limit) | 10 minutes | — | 30 |
+
+Photo comments count toward both comment and photo limits. Requests over a limit receive HTTP
+`429` with `Retry-After` in seconds. Read, sync and Swipe Through requests aren't limited.
 
 Daily Catch-Up is off by default. `GET /api/me` includes `notifications.catchup`: `null` or
 `{"time":"08:00","timeZone":"Australia/Sydney"}`. PATCH the same shape inside `notifications`

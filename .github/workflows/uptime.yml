@@ -1,0 +1,32 @@
+name: Healthz uptime check
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  healthz:
+    name: Check production healthz
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Expect HTTP 200 and ok from /healthz
+        shell: bash
+        run: |
+          body=$(mktemp)
+          trap 'rm -f "$body"' EXIT
+          for attempt in {1..4}; do
+            if status=$(curl --silent --show-error --max-time 10 --output "$body" \
+              --write-out '%{http_code}' https://links.tpcomm.co/healthz) &&
+              [[ "$status" == 200 ]] &&
+              { cmp -s "$body" <(printf 'ok\n') || cmp -s "$body" <(printf 'ok'); }; then
+              echo "Production healthz is healthy (HTTP 200, ok)."
+              exit 0
+            fi
+            echo "Production healthz attempt $attempt failed (HTTP ${status:-unknown})." >&2
+            if (( attempt < 4 )); then sleep 10; fi
+          done
+          exit 1
