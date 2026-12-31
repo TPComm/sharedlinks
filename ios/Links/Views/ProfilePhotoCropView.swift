@@ -84,8 +84,21 @@ struct ProfilePhotoCropView: View {
                 }
         )
         .onTapGesture(count: 2) { withAnimation { crop = .centered } }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Profile photo crop")
+        .accessibilityValue("\(Int((crop.scale * 100).rounded()))% zoom")
+        .accessibilityAction(named: Text("Zoom In")) { adjustCrop(scaleBy: 0.5) }
+        .accessibilityAction(named: Text("Zoom Out")) { adjustCrop(scaleBy: -0.5) }
+        .accessibilityAction(named: Text("Move Left")) { adjustCrop(xBy: -0.15) }
+        .accessibilityAction(named: Text("Move Right")) { adjustCrop(xBy: 0.15) }
+        .accessibilityAction(named: Text("Move Up")) { adjustCrop(yBy: -0.15) }
+        .accessibilityAction(named: Text("Move Down")) { adjustCrop(yBy: 0.15) }
         .accessibilityAction(named: Text("Reset Crop")) { crop = .centered }
+    }
+
+    private func adjustCrop(scaleBy: Double = 0, xBy: Double = 0, yBy: Double = 0) {
+        crop = clamped(ProfilePhoto.Crop(scale: min(5, max(1, crop.scale + scaleBy)),
+                                       offsetX: crop.offsetX + xBy, offsetY: crop.offsetY + yBy))
     }
 
     private func framingFor(side: CGFloat, pinch: MagnifyGesture.Value?, drag: DragGesture.Value?) -> ProfilePhoto.Crop {
@@ -94,10 +107,14 @@ struct ProfilePhotoCropView: View {
         let translation = drag?.translation ?? .zero
         let anchor = pinch?.startAnchor ?? .center
         let ratio = scale / crop.scale
-        return ProfilePhoto.Crop(
+        return clamped(ProfilePhoto.Crop(
             scale: scale,
             offsetX: crop.offsetX * ratio + (Double(anchor.x) - 0.5) * (1 - ratio) + Double(translation.width / side),
             offsetY: crop.offsetY * ratio + (Double(anchor.y) - 0.5) * (1 - ratio) + Double(translation.height / side)
-        ).clamped(imageWidth: photo.image.size.width, imageHeight: photo.image.size.height)
+        ))
+    }
+
+    private func clamped(_ crop: ProfilePhoto.Crop) -> ProfilePhoto.Crop {
+        crop.clamped(imageWidth: photo.image.size.width, imageHeight: photo.image.size.height)
     }
 }
