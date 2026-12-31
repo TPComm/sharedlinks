@@ -1784,6 +1784,28 @@ final class LinksUITests: XCTestCase {
         XCTAssert(app.buttons["chatLink.create"].waitForExistence(timeout: 10))
     }
 
+    func testChatCreatorRemovesAMemberFromChatInfo() throws {
+        let meID = try server.state(as: server.me).me
+        let friendID = try server.state(as: server.friend).me
+        let name = "Remove Member \(shortID())"
+        let chat = try server.startChat(name: name, members: [friendID], as: server.me)
+        leaveAfterwards(chat.id)
+
+        launch()
+        pickChat(name)
+        openChatPicker()
+        app.buttons["Chat Info"].tap()
+        let remove = scrolledTo(app.buttons["chat.removeMember.\(friendID)"])
+        XCTAssert(remove.exists)
+        remove.tap()
+        let confirm = app.buttons["Remove Member"]
+        XCTAssert(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssert(remove.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(try server.state(as: server.me).group(chat.id)?.members, [meID])
+        XCTAssertNil(try server.state(as: server.friend).group(chat.id))
+    }
+
     func testChatInfoSavesMuteDurationsAndKeepsLinksVisible() throws {
         let meID = try server.state(as: server.me).me
         let name = "Mute \(shortID())"

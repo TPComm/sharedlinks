@@ -1124,6 +1124,10 @@ final class AppModel {
         toast = "Added \(LinkFormat.names(added)) to \(inbox.title(of: updated))"
     }
 
+    func removeMember(_ userID: String, from group: LinkGroup) async throws {
+        try await chatChange { try await self.client.removeMember(userID, from: group.id) }
+    }
+
     /// Ends the 1-on-1 direct chat for both sides without blocking or leaving shared groups.
     func removeFriend(_ person: LinkUser) async {
         let direct = inbox.directChat(with: person.id)

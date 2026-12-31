@@ -1066,6 +1066,26 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       }),
     },
 
+    "/api/groups/:id/members/:userId": {
+      DELETE: route<Request & { params: { id: string; userId: string } }>((req, me) => {
+        const target = req.params.userId;
+        const group = asUser(me, () => {
+          const id = groupOf(req.params.id, me);
+          const group = getGroup(id, me);
+          if (group.direct || group.default) throw new BadRequest("You can't remove members from this chat.");
+          if (group.created_by !== me) throw new AuthError("Only the chat creator can remove members.", 403);
+          if (target === me) throw new BadRequest("You can't remove yourself.");
+          if (!group.members.includes(target)) throw new NotFound("That person isn't in this chat.");
+          db.run("DELETE FROM group_members WHERE group_id = ? AND user_id = ?", [id, target]);
+          db.run("DELETE FROM favorites WHERE person = ? AND link_id IN (SELECT id FROM links WHERE group_id = ?)", [target, id]);
+          if (db.query("SELECT 1 FROM chat_invite_links WHERE group_id = ?").get(id)) accounts.resetChatLink(id, me);
+          return getGroup(id, me);
+        });
+        push.badges([target]);
+        return json({ group });
+      }),
+    },
+
     "/api/groups/:id/link": {
       GET: route<WithId>((req, me) => json({ link: accounts.chatLink(linkGroup(req.params.id, me)) })),
       POST: route<WithId>(async (req, me) => {

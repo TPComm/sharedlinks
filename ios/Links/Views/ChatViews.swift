@@ -268,6 +268,8 @@ struct ChatInfoView: View {
     @State private var choosingDuration = false
     @State private var sharingInvite: ChatInviteShare?
     @State private var removingFriend: LinkUser?
+    @State private var removingMember: String?
+    @State private var removing = false
     @State private var saving = false
     @State private var failure: String?
 
@@ -283,6 +285,7 @@ struct ChatInfoView: View {
                         ChatInviteLinkSection(group: group) { url, title in
                             sharingInvite = ChatInviteShare(url: url, title: title)
                         }
+                        .id(group.members)
                     }
                     if group.muted != nil {
                         Section {
@@ -317,8 +320,27 @@ struct ChatInfoView: View {
                     }
                     Section("People") {
                         ForEach(group.members, id: \.self) { person in
-                            Text(model.inbox.name(of: person))
+                            let name = model.inbox.name(of: person)
+                            HStack {
+                                Text(name)
+                                if !group.isDirect && !group.isDefault,
+                                   let me = model.me?.id, group.createdBy == me, person != me {
+                                    Spacer()
+                                    Button("Remove", role: .destructive) { removingMember = person }
+                                        .buttonStyle(.borderless)
+                                        .accessibilityLabel("Remove \(name)")
+                                        .accessibilityIdentifier("chat.removeMember.\(person)")
+                                        .disabled(removing)
+                                }
+                            }
                         }
+                    }
+                    .confirmationDialog(removingMember.map { "Remove \(model.inbox.name(of: $0)) from this chat?" } ?? "",
+                                        isPresented: Binding(get: { removingMember != nil }, set: { if !$0 { removingMember = nil } }),
+                                        titleVisibility: .visible, presenting: removingMember) { person in
+                        Button("Remove Member", role: .destructive) { remove(person, from: group) }
+                    } message: { _ in
+                        Text("Their past links and comments stay in this chat. Existing 1-on-1 chats are unchanged. If this chat has an invite link, it will be reset.")
                     }
                     if group.isDirect, let peer = model.inbox.directPeer(of: group) {
                         Section {
@@ -348,6 +370,15 @@ struct ChatInfoView: View {
             Text("This ends your 1-on-1 chat and permanently deletes its links and comments for both of you. You’ll stay in any shared group chats, and neither of you is blocked.")
         }
         .failureAlert($failure)
+    }
+
+    private func remove(_ person: String, from group: LinkGroup) {
+        removing = true
+        Task {
+            defer { removing = false }
+            do { try await model.removeMember(person, from: group) }
+            catch { failure = error.localizedDescription }
+        }
     }
 
     private func save(_ group: LinkGroup, muted: Bool, until: Date? = nil) {
