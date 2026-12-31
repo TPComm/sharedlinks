@@ -14,6 +14,10 @@ struct ProfilePhotoTests {
                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
         context.fill(CGRect(x: width / 2, y: 0, width: width - width / 2, height: height))
+        return try png(from: context)
+    }
+
+    private static func png(from context: CGContext) throws -> Data {
         let image = try #require(context.makeImage())
         let out = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil))
@@ -42,6 +46,46 @@ struct ProfilePhotoTests {
     @Test func aSmallPhotoIsCroppedButNotEnlarged() throws {
         let out = try Self.size(of: try #require(ProfilePhoto.jpeg(from: try Self.png(width: 120, height: 80))))
         #expect(out.width == 80 && out.height == 80)
+    }
+
+    @Test func cropClampsScaleAndOffsetsToKeepTheSquareCovered() {
+        let belowMinimum = ProfilePhoto.Crop(scale: 0.5, offsetX: 3, offsetY: -3)
+        #expect(belowMinimum.clamped(imageWidth: 200, imageHeight: 100)
+                == ProfilePhoto.Crop(offsetX: 0.5))
+        let zoomed = ProfilePhoto.Crop(scale: 2, offsetX: -3, offsetY: 3)
+        #expect(zoomed.clamped(imageWidth: 100, imageHeight: 200)
+                == ProfilePhoto.Crop(scale: 2, offsetX: -0.5, offsetY: 1.5))
+    }
+
+    @Test func zoomAndPanCanFillTheJPEGWithTheTopRightQuadrant() throws {
+        let context = try #require(CGContext(data: nil, width: 1200, height: 1200, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1200, height: 1200))
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 600, y: 600, width: 600, height: 600))
+        let crop = ProfilePhoto.Crop(scale: 2, offsetX: -0.5, offsetY: 0.5)
+        let jpeg = try #require(ProfilePhoto.jpeg(from: try Self.png(from: context), crop: crop))
+        let out = try Self.size(of: jpeg)
+        #expect(out.width == ProfilePhoto.side && out.height == ProfilePhoto.side)
+
+        let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let sample = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        sample.interpolationQuality = .high
+        sample.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let rgb = try #require(sample.data?.assumingMemoryBound(to: UInt8.self))
+        #expect(rgb[0] > 230 && rgb[1] < 25 && rgb[2] < 25)
+    }
+
+    @Test func zoomingIntoASmallPhotoDoesNotEnlargeTheCroppedPixels() throws {
+        let data = try Self.png(width: 120, height: 80)
+        let jpeg = try #require(ProfilePhoto.jpeg(from: data, crop: .init(scale: 3)))
+        let out = try Self.size(of: jpeg)
+        #expect(out.width == 26 && out.height == 26)
     }
 
     @Test func somethingThatIsNotAnImageIsRefused() {
