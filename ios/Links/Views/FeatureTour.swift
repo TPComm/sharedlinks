@@ -6,7 +6,7 @@ import SwiftUI
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
     case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
-    case appIcon, friendRequests, personSheet, notificationActions, groupIcons
+    case appIcon, friendRequests, personSheet, notificationActions, groupIcons, profilePhotoCrop
 
     var id: String { rawValue }
 
@@ -123,6 +123,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
             Page(symbol: "face.smiling", title: "Give Your Group an Emoji Icon",
                  body: "Open Chat Info to set, change or remove a group’s emoji. Anyone in the group can do it, and the chat shows who changed it.",
                  action: nil)
+        case .profilePhotoCrop:
+            Page(symbol: "crop", title: "Crop and Zoom Your Photo",
+                 body: "When you pick a profile photo, pinch to zoom and drag to frame it inside the circle.",
+                 action: .profilePhoto)
         }
     }
 }
@@ -134,6 +138,7 @@ struct FeatureTourView: View {
     @State private var selection = 0
     @State private var choosingPhoto = false
     @State private var pickedPhoto: PhotosPickerItem?
+    @State private var photoToCrop: ProfilePhotoCropView.Photo?
     @State private var savingPhoto = false
     @State private var savedPhoto = false
     @State private var failure: String?
@@ -197,19 +202,28 @@ struct FeatureTourView: View {
         .onChange(of: pickedPhoto) { _, item in
             guard let item else { return }
             pickedPhoto = nil
-            savingPhoto = true
-            Task {
-                defer { savingPhoto = false }
-                do {
-                    guard let data = try await item.loadTransferable(type: Data.self) else {
-                        throw APIError.server("That photo couldn't be opened. Try another one.")
-                    }
-                    try await model.setPhoto(data)
+            savePhoto { photoToCrop = try await ProfilePhotoCropView.Photo.load(item) }
+        }
+        .sheet(item: $photoToCrop) { photo in
+            ProfilePhotoCropView(photo: photo) {
+                photoToCrop = nil
+            } onConfirm: { crop in
+                photoToCrop = nil
+                savePhoto {
+                    try await model.setPhoto(photo.data, crop: crop)
                     savedPhoto = true
-                } catch { failure = error.localizedDescription }
+                }
             }
         }
         .failureAlert($failure)
+    }
+
+    private func savePhoto(_ save: @escaping () async throws -> Void) {
+        savingPhoto = true
+        Task {
+            defer { savingPhoto = false }
+            do { try await save() } catch { failure = error.localizedDescription }
+        }
     }
 
     @ViewBuilder private func action(for tour: FeatureTour) -> some View {
