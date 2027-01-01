@@ -1,9 +1,10 @@
 import type { Database } from "bun:sqlite";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { Accounts, AuthError, INVITE_TOKEN_RE, MAX_GROUP_MEMBERS, MAX_PHOTO_BYTES, photoType, publicUser, reportPhoto, validatePhoto } from "./accounts.ts";
+import { adminPage } from "./admin.ts";
 import { parseBuildNumber, type Config } from "./config.ts";
 import { clearPendingRequestsBetween, defaultGroup, deleteEmptyGroups, deleteLink, ensureDirectChatsFor, LEGACY, now, openDatabase, removeDirectChat, sharesGroupWithDirectPeer, SHARED_SENDER_LINK, UNSEEN_LINK, VISIBLE_LINK as VISIBLE, type CommentRow, type GroupRow, type LinkRow, type UserRow } from "./db.ts";
 import { BadRequest, canonical, clipText, extractUrl } from "./links.ts";
@@ -34,8 +35,11 @@ const MAX_GROUP_NAME = 60;
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
-const redirect = (location: string) =>
-  new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "no-store" } });
+const redirect = (location: string, cookies: string[] = []) => {
+  const headers = new Headers({ Location: location, "Cache-Control": "no-store" });
+  for (const cookie of cookies) headers.append("Set-Cookie", cookie);
+  return new Response(null, { status: 302, headers });
+};
 
 async function readJson(req: Request): Promise<Record<string, any>> {
   // Bytes, not characters: the server-wide cap is the photo's, so this is JSON's only one.
@@ -245,6 +249,26 @@ function bearer(req: Request): string | null {
   return auth.slice(0, 7).toLowerCase() === "bearer " ? auth.slice(7).trim() || null : null;
 }
 
+const ADMIN_STATE = "links_admin_state";
+const ADMIN_SESSION = "links_admin_session";
+const ADMIN_STATE_PREFIX = "admin.";
+const ADMIN_LOGIN_SECONDS = 600;
+const isAdminPath = (path: string) => path === "/admin" || path.startsWith("/admin/");
+
+function requestCookie(req: Request, name: string): string | null {
+  return (req.headers.get("cookie") ?? "").split(";").map((part) => part.trim())
+    .find((part) => part.startsWith(name + "="))?.slice(name.length + 1) || null;
+}
+
+function olderThanBuild(value: unknown): number | null {
+  if (value == null) return null;
+  const number = typeof value === "number" ? value : null;
+  if (number === null || !Number.isSafeInteger(number) || number < 1) {
+    throw new BadRequest("Enter a positive whole build number.");
+  }
+  return number;
+}
+
 export interface AppOptions extends PushOptions {
   /** How long a new link's push waits for its preview (title) before going out without it. */
   previewWaitMs?: number;
@@ -262,6 +286,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     pending.add(settled);
   }
   const push = new Pusher(db, config, accounts, track, opts);
+  const adminLogins = new Map<string, { verifier: string; expiresAt: number }>();
 
   // One fetch per link at a time (a retry during the backfill, an edit mid-fetch): the next waits its turn.
   const latest = new Map<number, Promise<void>>();
@@ -743,7 +768,9 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       const build = parseBuildNumber(req.headers.get("X-Links-Build"));
       let res: Response;
       try {
-        if (pathname.startsWith("/api/") && !opts.allowOutdated && config.minBuild > 0 && (build ?? 0) < config.minBuild) {
+        if (isAdminPath(pathname) && !config.adminEmails.length) {
+          res = json({ error: "The admin panel is disabled." }, 403);
+        } else if (pathname.startsWith("/api/") && !opts.allowOutdated && config.minBuild > 0 && (build ?? 0) < config.minBuild) {
           res = json({
             error: "Update Links to continue.",
             code: "update_required",
@@ -751,7 +778,12 @@ export function createApp(config: Config, opts: AppOptions = {}) {
             storeUrl: config.appStoreId ? `https://apps.apple.com/app/id${encodeURIComponent(config.appStoreId)}` : null,
           }, 426);
         } else {
-          const me = accounts.sessionUser(bearer(req));
+          const token = isAdminPath(pathname) ? null : bearer(req);
+          const me = accounts.sessionUser(token);
+          if (me && token && build !== null) {
+            db.run("UPDATE sessions SET last_build = ?1 WHERE token_hash = ?2 AND last_build IS NOT ?1",
+              [build, accounts.sessionHash(token)]);
+          }
           if (!me && !opts.public) {
             res = json({ error: "Sign in to continue." }, 401);
           } else {
@@ -788,6 +820,27 @@ export function createApp(config: Config, opts: AppOptions = {}) {
   const inviteWrite = { limits: ["invites"] as const };
   type WithId = Request & { params: { id: string } };
 
+  function adminCookie(name: string, value: string, path: string, maxAge?: number) {
+    return `${name}=${value}; Path=${path}; HttpOnly; SameSite=Lax`
+      + (config.publicUrl.startsWith("https://") ? "; Secure" : "")
+      + (maxAge === undefined ? "" : `; Max-Age=${maxAge}`);
+  }
+
+  function adminUser(req: Request, api = false) {
+    const token = (api ? bearer(req) : null) ?? requestCookie(req, ADMIN_SESSION);
+    const me = accounts.sessionUser(token);
+    if (!me && api) throw new AuthError("Sign in to continue.", 401);
+    if (me && !accounts.isAdmin(me)) throw new AuthError("This account doesn't have admin access.", 403);
+    return me;
+  }
+
+  function checkAdminOrigin(req: Request) {
+    const origin = req.headers.get("Origin");
+    if (origin !== null && origin !== new URL(config.publicUrl).origin) {
+      throw new AuthError("This request must come from the admin panel.", 403);
+    }
+  }
+
   const react = route<WithId>(async (req, me) => {
     const id = linkId(req, me);
     const emoji = (await readJson(req)).emoji;
@@ -821,6 +874,55 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     // What's deployed: the nightly check compares `commit` with origin/main.
     "/version": Response.json({ commit: BUILD_COMMIT }),
 
+    "/admin": { GET: route((req) => adminPage(!!adminUser(req)), pub) },
+    "/admin/login": {
+      GET: route(() => {
+        const verifier = randomBytes(32).toString("base64url");
+        const challenge = createHash("sha256").update(verifier).digest("base64url");
+        const state = ADMIN_STATE_PREFIX + randomBytes(32).toString("base64url");
+        const location = accounts.authorizeUrl(challenge, state, "sign-in");
+        const time = Date.now();
+        for (const [key, login] of adminLogins) {
+          if (login.expiresAt <= time) adminLogins.delete(key);
+        }
+        if (adminLogins.size >= 1024) throw new AuthError("Too many pending sign-ins. Try again shortly.", 503);
+        adminLogins.set(state, { verifier, expiresAt: time + ADMIN_LOGIN_SECONDS * 1000 });
+        return redirect(location, [adminCookie(ADMIN_STATE, state, "/auth/callback", ADMIN_LOGIN_SECONDS)]);
+      }, pub),
+    },
+    "/admin/logout": {
+      POST: route((req) => {
+        checkAdminOrigin(req);
+        const token = requestCookie(req, ADMIN_SESSION);
+        if (token) accounts.endSession(token);
+        return redirect("/admin", [adminCookie(ADMIN_SESSION, "", "/admin", 0)]);
+      }, pub),
+    },
+    "/admin/api/push/preview": {
+      GET: route((req) => {
+        adminUser(req, true);
+        const value = new URL(req.url).searchParams.get("olderThanBuild");
+        const build = olderThanBuild(value === null ? null : parseBuildNumber(value) ?? NaN);
+        return json({ ...push.previewBroadcast(build), olderThanBuild: build });
+      }, pub),
+    },
+    "/admin/api/push": {
+      POST: route(async (req) => {
+        adminUser(req, true);
+        checkAdminOrigin(req);
+        if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
+          throw new BadRequest("Send the notification as JSON.");
+        }
+        const data = await readJson(req);
+        const title = typeof data.title === "string" ? data.title.trim() : "";
+        const body = typeof data.body === "string" ? data.body.trim() : "";
+        if (!title || !body) throw new BadRequest("Enter a title and body.");
+        const sending = push.broadcast({ title, body, olderThanBuild: olderThanBuild(data.olderThanBuild) });
+        track(sending.then(() => {}, () => {}));
+        return json(await sending);
+      }, pub),
+    },
+
     // -- sign-in (AuthKit authorization code + PKCE)
     // 1. The app opens /auth/authorize in ASWebAuthenticationSession with its PKCE challenge.
     "/auth/authorize": {
@@ -829,10 +931,30 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         return redirect(accounts.authorizeUrl(q.get("code_challenge") ?? "", q.get("state") ?? "", q.get("screen_hint")));
       }, pub),
     },
-    // 2. AuthKit redirects here (an https URL WorkOS accepts in production); bounce the code to
-    //    the app's URL scheme, which ASWebAuthenticationSession is listening for.
+    // 2. AuthKit redirects here. Browser admin logins stay on the web; app logins bounce to iOS.
     "/auth/callback": {
-      GET: route((req) => redirect(`${config.appScheme}://auth/callback${new URL(req.url).search}`), pub),
+      GET: route(async (req) => {
+        const url = new URL(req.url);
+        const state = url.searchParams.get("state");
+        if (!state?.startsWith(ADMIN_STATE_PREFIX)) return redirect(`${config.appScheme}://auth/callback${url.search}`);
+        const login = adminLogins.get(state);
+        if (!config.adminEmails.length) throw new AuthError("The admin panel is disabled.", 403);
+        if (!login || login.expiresAt <= Date.now() || state !== requestCookie(req, ADMIN_STATE)) {
+          throw new BadRequest("This sign-in attempt is no longer valid. Start again at /admin.");
+        }
+        adminLogins.delete(state);
+        const clear = adminCookie(ADMIN_STATE, "", "/auth/callback", 0);
+        try {
+          const signed = await accounts.signIn(url.searchParams.get("code") ?? "", login.verifier,
+            req.headers.get("user-agent") ?? "", "", true);
+          return redirect("/admin", [clear, adminCookie(ADMIN_SESSION, signed.token, "/admin")]);
+        } catch (error) {
+          if (!(error instanceof AuthError)) throw error;
+          const response = json({ error: error.message }, error.status);
+          response.headers.append("Set-Cookie", clear);
+          return response;
+        }
+      }, pub),
     },
     // 3. The app sends the code and its PKCE verifier; we exchange them and start a session.
     "/api/auth/token": {

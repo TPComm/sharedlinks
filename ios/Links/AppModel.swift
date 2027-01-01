@@ -33,6 +33,8 @@ final class AppModel {
     private(set) var updateCheckError: String?
     private(set) var isSigningIn = false
     private(set) var isDeletingAccount = false
+    private(set) var clipboardBanner = ClipboardBannerState()
+    private(set) var isSendingClipboardLink = false
 
     var tab: InboxTab = .toWatch
     /// The chat the lists show; `nil` is all of them. The To Watch badge always counts every chat.
@@ -258,6 +260,7 @@ final class AppModel {
 
     private func endSession() {
         sessionID = UUID()
+        clipboardBanner.didNotDetectWebURL()
         showTour = false
         clearFeatureTourPresentation()
         featureTourAppeared = false
@@ -1035,10 +1038,82 @@ final class AppModel {
 
     // MARK: Actions
 
+    var clipboardTargetChat: LinkGroup? {
+        inbox.group(chat) ?? inbox.preferredGroup
+    }
+
+    func checkClipboardForLink() {
+        let enabled = ClipboardBanner.isEnabled()
+        guard enabled, clipboardTargetChat != nil else {
+            clipboardBanner.didDisable()
+            return
+        }
+        let pasteboard = UIPasteboard.general
+        let changeCount = pasteboard.changeCount
+        guard clipboardBanner.shouldCheck(changeCount: changeCount, isEnabled: enabled, hasChats: true),
+              clipboardBanner.detectedChangeCount != changeCount else { return }
+        clipboardBanner.didNotDetectWebURL()
+        let session = sessionID
+        pasteboard.detectPatterns(for: [\.probableWebURL]) { @Sendable [weak self] result in
+            let foundURL = (try? result.get().contains(\.probableWebURL)) == true
+            Task { @MainActor in
+                guard let self, self.sessionID == session, self.clipboardTargetChat != nil,
+                      UIPasteboard.general.changeCount == changeCount, ClipboardBanner.isEnabled() else { return }
+                if foundURL {
+                    self.clipboardBanner.didDetectWebURL(changeCount: changeCount)
+                } else {
+                    self.clipboardBanner.didNotDetectWebURL()
+                }
+            }
+        }
+    }
+
+    func sendClipboardLink() async {
+        guard !isSendingClipboardLink, ClipboardBanner.isEnabled(), let target = clipboardTargetChat else { return }
+        let pasteboard = UIPasteboard.general
+        let changeCount = pasteboard.changeCount
+        guard clipboardBanner.detectedChangeCount == changeCount else {
+            checkClipboardForLink()
+            return
+        }
+        isSendingClipboardLink = true
+        defer { isSendingClipboardLink = false }
+        let address = ClipboardBanner.extractWebURL(url: pasteboard.url, string: nil)
+            ?? ClipboardBanner.extractWebURL(url: nil, string: pasteboard.string)
+        guard pasteboard.changeCount == changeCount else {
+            checkClipboardForLink()
+            return
+        }
+        if let address {
+            clipboardBanner.markHandled(changeCount: changeCount)
+            await add(address, groupID: target.id)
+        } else {
+            errorMessage = "Couldn’t read the link from your clipboard. Allow pasting in Settings to send copied links in one tap."
+        }
+    }
+
+    func dismissClipboardBanner() {
+        if let changeCount = clipboardBanner.detectedChangeCount {
+            clipboardBanner.markHandled(changeCount: changeCount)
+        }
+    }
+
+    func noteCopiedFromApp() {
+        clipboardBanner.markHandled(changeCount: UIPasteboard.general.changeCount)
+    }
+
+    func setClipboardBannerEnabled(_ enabled: Bool) {
+        if enabled {
+            checkClipboardForLink()
+        } else {
+            clipboardBanner.didDisable()
+        }
+    }
+
     @discardableResult
-    func add(_ text: String, note: String = "") async -> Bool {
+    func add(_ text: String, note: String = "", groupID: Int? = nil) async -> Bool {
         do {
-            try await send(text, note: note, groupID: chat)
+            try await send(text, note: note, groupID: groupID ?? chat)
             return true
         } catch let failure as ShareSendFailure where failure.savedDraft {
             errorMessage = "\(failure.localizedDescription) Saved in Profile → Drafts."

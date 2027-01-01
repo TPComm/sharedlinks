@@ -188,8 +188,16 @@ private struct LinkList: View {
         let links = queue?.links ?? model.inbox.links(for: filter, in: chat, matching: query,
                                                       senderID: filters?.senderID,
                                                       sharedDuring: filters?.date.range(at: date, calendar: calendar))
+        let copiedLinkTarget = tab == .toWatch && query.isEmpty && model.clipboardBanner.isShowing
+            ? model.clipboardTargetChat : nil
         let changes = search == nil ? chat.map { model.inbox.iconChanges(in: $0) } ?? [] : []
         return List {
+            if let copiedLinkTarget {
+                Section {
+                    clipboardBanner(to: copiedLinkTarget)
+                        .listRowSeparator(.hidden)
+                }
+            }
             if !changes.isEmpty {
                 Section {
                     ForEach(changes) { event in
@@ -199,6 +207,10 @@ private struct LinkList: View {
                 }
             }
             Section {
+                if copiedLinkTarget != nil && links.isEmpty && changes.isEmpty {
+                    emptyState
+                        .listRowSeparator(.hidden)
+                }
                 if filter == .watched && query.isEmpty,
                    !model.inbox.throwbacks(in: model.chat, now: date, minimumAge: ThrowbackCard.minimumAge).isEmpty {
                     ThrowbackCard(date: date)
@@ -227,7 +239,7 @@ private struct LinkList: View {
         .animation(.default, value: links.map(\.id))
         .refreshable { await model.refresh() }
         .overlay {
-            if links.isEmpty && changes.isEmpty { emptyState }
+            if links.isEmpty && changes.isEmpty && copiedLinkTarget == nil { emptyState }
         }
         .sheet(isPresented: $inviting, onDismiss: { model.showTourIfNeeded() }) {
             InviteSheet()
@@ -242,6 +254,41 @@ private struct LinkList: View {
                     .background(.bar)
             }
         }
+    }
+
+    private func clipboardBanner(to group: LinkGroup) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Send the link you copied?")
+                    .font(.subheadline.weight(.semibold))
+                Text("To \(model.inbox.title(of: group))")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Button("Send") {
+                Task { await model.sendClipboardLink() }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.isSendingClipboardLink)
+            .accessibilityIdentifier("clipboardBanner.send")
+            Button {
+                model.dismissClipboardBanner()
+            } label: {
+                Image(systemName: "xmark")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Dismiss")
+            .accessibilityIdentifier("clipboardBanner.dismiss")
+        }
+        .padding(.leading, 12)
+        .padding(.vertical, 6)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("clipboardBanner")
     }
 
     private func queueControls(sources: [QueuePresentation.Source]) -> some View {

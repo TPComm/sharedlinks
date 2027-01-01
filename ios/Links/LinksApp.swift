@@ -89,12 +89,17 @@ struct RootView: View {
                         guard scenePhase == .active else { return }
                         openPendingLink()
                         model.showTourIfNeeded()
+                        model.checkClipboardForLink()
                         await model.loadAccount()
                         if let token = delegate.deviceToken { await model.registerDevice(token) }
                         await model.pollWhileActive()
                     }
                     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                         model.showTourIfNeeded()
+                        model.checkClipboardForLink()
+                    }
+                    .onChange(of: model.inbox.groups.isEmpty) { _, _ in
+                        if scenePhase == .active { model.checkClipboardForLink() }
                     }
                     .onReceive(NotificationCenter.default.publisher(for: pendingLinkOpen)) { _ in
                         guard scenePhase == .active, UIApplication.shared.applicationState == .active else { return }

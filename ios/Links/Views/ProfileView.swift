@@ -45,6 +45,7 @@ struct ProfileSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @AppStorage(LinkBrowser.defaultsKey) private var linkBrowser = LinkBrowser.inApp
+    @AppStorage(ClipboardBanner.defaultsKey) private var clipboardBannerEnabled = true
     @Binding var afterClose: (() -> Void)?
     @State private var renaming = false
     @State private var nameDraft = ""
@@ -163,6 +164,11 @@ struct ProfileSheet: View {
                         Text("Default browser").tag(LinkBrowser.defaultBrowser)
                     }
                     .accessibilityIdentifier("profile.openLinksIn")
+                    Toggle("Copied link banner", isOn: $clipboardBannerEnabled)
+                        .accessibilityIdentifier("profile.clipboardBanner")
+                        .onChange(of: clipboardBannerEnabled) { _, enabled in
+                            model.setClipboardBannerEnabled(enabled)
+                        }
                     if UIApplication.shared.supportsAlternateIcons {
                         NavigationLink {
                             AppIconView().toolbar { doneButton }
