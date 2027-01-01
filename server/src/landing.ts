@@ -142,7 +142,7 @@ ${banner}`,
         </div>
         <div>
           <img src="/link-reactions.webp" width="640" height="320" loading="lazy" alt="A shared article with a heart reaction and two comments">
-          <span class="number" aria-hidden="true">03 /</span><h3>Stay in the loop.</h3><p>Catch up in your own time. React, leave a comment with a photo, and see when your friends have seen what you sent.</p>
+          <span class="number" aria-hidden="true">03 /</span><h3>Stay in the loop.</h3><p>Give your group an emoji icon, react, or leave a comment with a photo. See when your friends have seen what you sent.</p>
         </div>
       </div>
     </section>`,

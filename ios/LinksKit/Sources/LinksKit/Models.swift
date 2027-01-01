@@ -167,6 +167,7 @@ public struct LinkGroup: Codable, Sendable, Hashable, Identifiable {
     public let id: Int
     /// Empty: the app names it after its members.
     public var name: String
+    public let icon: String?
     public var createdBy: String?
     public var createdAt: Date
     /// The legacy Everyone chat, which friend invites don't grant access to.
@@ -179,7 +180,7 @@ public struct LinkGroup: Codable, Sendable, Hashable, Identifiable {
     public var mutedUntil: Date?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, members
+        case id, name, icon, members
         case createdBy = "created_by"
         case createdAt = "created_at"
         case isDefault = "default"
@@ -194,9 +195,10 @@ public struct LinkGroup: Codable, Sendable, Hashable, Identifiable {
 
     public init(id: Int, name: String = "", createdBy: String? = nil, createdAt: Date = .now,
                 isDefault: Bool = false, isDirect: Bool = false, members: [String] = [],
-                muted: Bool? = nil, mutedUntil: Date? = nil) {
+                muted: Bool? = nil, mutedUntil: Date? = nil, icon: String? = nil) {
         self.id = id
         self.name = name
+        self.icon = icon
         self.createdBy = createdBy
         self.createdAt = createdAt
         self.isDefault = isDefault
@@ -210,6 +212,7 @@ public struct LinkGroup: Codable, Sendable, Hashable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(Int.self, forKey: .id)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
         createdBy = try c.decodeIfPresent(String.self, forKey: .createdBy)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? .distantPast
         isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
@@ -390,25 +393,46 @@ public struct SharedLink: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+public struct GroupEvent: Codable, Sendable, Hashable, Identifiable {
+    public let id: Int
+    public let groupID: Int
+    public let actor: String
+    public let kind: String
+    public let value: String?
+    public let createdAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id, actor, kind, value
+        case groupID = "group_id"
+        case createdAt = "created_at"
+    }
+}
+
 public struct InboxState: Codable, Sendable, Hashable {
     public var me: String
     public var users: [LinkUser]
     /// The chats I'm in, the default one first, then oldest first.
     public var groups: [LinkGroup]
     public var links: [SharedLink]
+    public var groupEvents: [GroupEvent]
     /// The people I've blocked. The server already leaves out their links, seen marks and
-    /// reactions; they stay in `users` so Blocked People can name them.
+    /// reactions, and group events; they stay in `users` so Blocked People can name them.
     public var blocked: [String]
 
-    public init(me: String, users: [LinkUser], groups: [LinkGroup] = [], links: [SharedLink], blocked: [String] = []) {
+    public init(me: String, users: [LinkUser], groups: [LinkGroup] = [], links: [SharedLink], blocked: [String] = [],
+                groupEvents: [GroupEvent] = []) {
         self.me = me
         self.users = users
         self.groups = groups
         self.links = links
         self.blocked = blocked
+        self.groupEvents = groupEvents
     }
 
-    enum CodingKeys: String, CodingKey { case me, users, groups, links, blocked }
+    enum CodingKeys: String, CodingKey {
+        case me, users, groups, links, blocked
+        case groupEvents = "group_events"
+    }
 
     /// One bad row must not take down the whole inbox: undecodable users and links are skipped.
     public init(from decoder: Decoder) throws {
@@ -420,6 +444,7 @@ public struct InboxState: Codable, Sendable, Hashable {
         links = try c.decode([Lossy<SharedLink>].self, forKey: .links).compactMap(\.value)
         // Older servers and cached snapshots have no `blocked`.
         blocked = try c.decodeIfPresent([String].self, forKey: .blocked) ?? []
+        groupEvents = try c.decodeIfPresent([Lossy<GroupEvent>].self, forKey: .groupEvents)?.compactMap(\.value) ?? []
     }
 
     public static let empty = InboxState(me: "", users: [], links: [])
@@ -522,6 +547,10 @@ public extension InboxState {
     // MARK: Chats
 
     func group(_ id: Int?) -> LinkGroup? { id.flatMap { id in groups.first { $0.id == id } } }
+
+    func iconChanges(in groupID: Int) -> [GroupEvent] {
+        groupEvents.filter { $0.groupID == groupID && $0.kind == "icon" }
+    }
 
     func directChat(with peer: String) -> LinkGroup? {
         groups.first { $0.isDirect && $0.members.contains(peer) }
@@ -634,11 +663,12 @@ public extension InboxState {
         return links.filter { $0.groupID == groupID }
     }
 
-    /// What the server shows once I've left a chat: none of its links.
+    /// What the server shows once I've left a chat: none of its links or events.
     func leaving(group id: Int) -> InboxState {
         var state = self
         state.groups.removeAll { $0.id == id }
         state.links.removeAll { $0.groupID == id }
+        state.groupEvents.removeAll { $0.groupID == id }
         return state
     }
 
@@ -668,10 +698,11 @@ public extension InboxState {
         return state
     }
 
-    /// What the server shows once I've blocked someone: none of their links, marks or reactions.
+    /// What the server shows once I've blocked someone: none of their links, marks, reactions or events.
     func blocking(_ id: String) -> InboxState {
         var state = self
         if !state.blocked.contains(id) { state.blocked.append(id) }
+        state.groupEvents.removeAll { $0.actor == id }
         state.links = links.filter { $0.addedBy != id }.map { link in
             var link = link
             link.seen[id] = nil

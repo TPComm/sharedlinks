@@ -375,7 +375,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     const settings = db.query("SELECT muted, muted_until FROM group_members WHERE group_id = ? AND user_id = ?")
       .get(r.id, me) as { muted: number; muted_until: number | null };
     const muted = !!settings.muted && (settings.muted_until === null || settings.muted_until > now());
-    return { id: r.id, name: r.name, created_by: r.created_by, created_at: r.created_at, default: !!r.is_default, direct: !!r.is_direct, members,
+    return { id: r.id, name: r.name, icon: r.icon, created_by: r.created_by, created_at: r.created_at, default: !!r.is_default, direct: !!r.is_direct, members,
       muted, muted_until: muted ? settings.muted_until : null };
   }
 
@@ -391,8 +391,8 @@ export function createApp(config: Config, opts: AppOptions = {}) {
    * hidden links, and no seen marks or reactions from people they blocked.
    */
   /**
-   * Who `me` may see (#75): people they share a chat with, plus anyone named on a link in their chats
-   * (a sender, seen mark or reaction from someone who has since left) and people they blocked, so the
+   * Who `me` may see (#75): people they share a chat with, plus anyone named in their chats'
+   * links or history (including people who have since left) and people they blocked, so the
    * app can still name them under Blocked People. Takes `me` as ?1.
    */
   const PEOPLE = `SELECT ?1
@@ -401,6 +401,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     UNION SELECT s.person FROM seen s JOIN links l ON l.id = s.link_id JOIN group_members m ON m.group_id = l.group_id AND m.user_id = ?1
     UNION SELECT r.person FROM reactions r JOIN links l ON l.id = r.link_id JOIN group_members m ON m.group_id = l.group_id AND m.user_id = ?1
     UNION SELECT c.person FROM comments c JOIN links l ON l.id = c.link_id JOIN group_members m ON m.group_id = l.group_id AND m.user_id = ?1
+    UNION SELECT e.actor FROM group_events e JOIN group_members m ON m.group_id = e.group_id AND m.user_id = ?1
     UNION SELECT blocked FROM blocks WHERE blocker = ?1`;
 
   const sees = (me: string, id: string) =>
@@ -413,8 +414,9 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     const blocked = blockedBy(me);
     const links = new Map<number, ReturnType<typeof toLink>>();
     const only = groupId === undefined ? "" : " AND group_id = ?2";
+    const scope = groupId === undefined ? [me] : [me, groupId];
     const rows = db.query(`SELECT links.*, ${MY_FAVORITE} FROM links WHERE ${VISIBLE}${only} ORDER BY added_at DESC`)
-      .all(...(groupId === undefined ? [me] : [me, groupId])) as LinkWithFavorite[];
+      .all(...scope) as LinkWithFavorite[];
     for (const r of rows) {
       links.set(r.id, toLink(r, me));
     }
@@ -431,7 +433,11 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       if (link) applyCommentSummary(link, summary);
     }
     const users = (db.query(`SELECT * FROM users WHERE id IN (${PEOPLE}) ORDER BY created_at`).all(me) as UserRow[]).map((u) => publicUser(u, config.publicUrl));
-    return { me, users, groups: groupsOf(me), links: [...links.values()], blocked: [...blocked] };
+    const group_events = db.query(`SELECT id, group_id, actor, kind, value, created_at FROM group_events
+      WHERE group_id IN (SELECT group_id FROM group_members WHERE user_id = ?1)
+        AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = ?1 AND blocked = group_events.actor)
+        ${only} ORDER BY created_at DESC, id DESC`).all(...scope);
+    return { me, users, groups: groupsOf(me), links: [...links.values()], blocked: [...blocked], group_events };
   }
 
   function toLink(r: LinkWithFavorite, me: string) {
@@ -678,6 +684,21 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     return clean;
   }
 
+  function isSingleEmoji(value: unknown): value is string {
+    return typeof value === "string" && Buffer.byteLength(value) <= MAX_REACTION_BYTES && REACTION_EMOJI.test(value);
+  }
+
+  function groupIcon(value: unknown): string | null {
+    if (value === null || value === "") return null;
+    if (!isSingleEmoji(value)) throw new BadRequest("Choose a single emoji.");
+    return value;
+  }
+
+  function writeGroupIcon(id: number, actor: string, icon: string | null, at: number) {
+    db.run("UPDATE groups SET icon = ? WHERE id = ?", [icon, id]);
+    db.run("INSERT INTO group_events (group_id, actor, kind, value, created_at) VALUES (?, ?, 'icon', ?, ?)", [id, actor, icon, at]);
+  }
+
   /**
    * People to add to a chat that already has `have`: user ids of members of Links (not legacy or
    * deleted people) whom `me` can see. Unknown ids are an error, so the app doesn't think it added someone it didn't.
@@ -776,7 +797,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         db.run("DELETE FROM reactions WHERE link_id = ? AND person = ?", [id, me]);
         return false;
       }
-      if (typeof emoji !== "string" || Buffer.byteLength(emoji) > MAX_REACTION_BYTES || !REACTION_EMOJI.test(emoji)) {
+      if (!isSingleEmoji(emoji)) {
         throw new BadRequest("Choose a single emoji.");
       }
       const before = db.query("SELECT emoji FROM reactions WHERE link_id = ? AND person = ?").get(id, me) as { emoji: string } | null;
@@ -1047,6 +1068,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       POST: route(async (req, me) => {
         const data = await readJson(req);
         const name = groupName(data.name);
+        const icon = data.icon === undefined ? null : groupIcon(data.icon);
         const id = asUser(me, () => {
           const members = newMembers(data.members, me, []);
           const at = now();
@@ -1055,6 +1077,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
             db.run("INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)", [id, user, at]);
           }
           for (const user of members) ensureDirectChatsFor(db, user, id);
+          if (icon !== null) writeGroupIcon(id, me, icon, at);
           return id;
         });
         return json({ group: getGroup(id, me) }, 201);
@@ -1064,10 +1087,11 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       PATCH: route<WithId>(async (req, me) => {
         const id = groupOf(req.params.id, me);
         const data = await readJson(req);
-        if (data.name === undefined && data.muted === undefined && data.muted_until === undefined) {
-          throw new BadRequest("Choose a name or mute setting.");
+        if (data.name === undefined && data.icon === undefined && data.muted === undefined && data.muted_until === undefined) {
+          throw new BadRequest("Choose a name, icon or mute setting.");
         }
         const name = data.name === undefined ? undefined : groupName(data.name);
+        const icon = data.icon === undefined ? undefined : groupIcon(data.icon);
         if (data.muted !== undefined && typeof data.muted !== "boolean") throw new BadRequest("muted must be a boolean.");
         if (data.muted_until !== undefined && data.muted_until !== null &&
             (typeof data.muted_until !== "number" || !Number.isFinite(data.muted_until) || data.muted_until <= now())) {
@@ -1076,6 +1100,11 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         // Again once the body is in: they may have left while it uploaded.
         asUser(me, () => {
           groupOf(id, me);
+          if (icon !== undefined) {
+            const group = getGroup(id, me);
+            if (group.direct) throw new BadRequest("Only group chats can have an emoji icon.");
+            if (group.icon !== icon) writeGroupIcon(id, me, icon, now());
+          }
           if (name !== undefined) {
             if (getGroup(id, me).direct) throw new BadRequest("Direct chats use the other person's name.");
             db.run("UPDATE groups SET name = ? WHERE id = ?", [name, id]);
