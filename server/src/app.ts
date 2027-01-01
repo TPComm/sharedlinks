@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { Accounts, AuthError, INVITE_TOKEN_RE, MAX_GROUP_MEMBERS, MAX_PHOTO_BYTES, photoType, publicUser, reportPhoto, validatePhoto } from "./accounts.ts";
 import { parseBuildNumber, type Config } from "./config.ts";
@@ -10,6 +11,7 @@ import { changelogPage, landingPage } from "./landing.ts";
 import { REPORT_REASONS } from "./moderation.ts";
 import { fetchMetadata, PREVIEW_VERSION } from "./previews.ts";
 import { Pusher, type PushOptions } from "./push.ts";
+import { createRateLimiter, type RateLimitPolicy } from "./rate-limit.ts";
 import { generateInvitePass } from "./wallet.ts";
 // Embedded in the compiled binary (bun build --compile), for invite pages and their link previews.
 import iconPath from "../../assets/icon/previews/B/default-256.png" with { type: "file" };
@@ -22,6 +24,7 @@ import { BUILD_COMMIT } from "./version.ts";
 // The Unicode RGI set matches whole emoji sequences, not individual emoji code points.
 const REACTION_EMOJI = /^\p{RGI_Emoji}$/v;
 const MAX_REACTION_BYTES = 64;
+const COMMENT_UPLOAD = /^multipart\/form-data(?:\s*;|$)/i;
 
 class NotFound extends Error {}
 /** 413, which Bun itself sent before PUT /api/me/photo raised its body limit. */
@@ -251,6 +254,7 @@ export interface AppOptions extends PushOptions {
 export function createApp(config: Config, opts: AppOptions = {}) {
   const db = openDatabase(config.dataDir, config.legacyAllowedEmails);
   const accounts = new Accounts(db, config);
+  const rateLimit = createRateLimiter(config.rateLimitMultiplier);
   const fetchOpts = { allowPrivateNetwork: config.allowPrivateNetwork };
   const pending = new Set<Promise<void>>();
   function track(task: Promise<void>) {
@@ -497,7 +501,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
   }
 
   async function readComment(req: Request) {
-    if (!/^multipart\/form-data(?:\s*;|$)/i.test(req.headers.get("content-type") ?? "")) {
+    if (!COMMENT_UPLOAD.test(req.headers.get("content-type") ?? "")) {
       return { body: commentBody((await readJson(req)).body) };
     }
     const form = await req.formData().catch(() => { throw new BadRequest("Couldn't read the photo upload."); });
@@ -693,9 +697,25 @@ export function createApp(config: Config, opts: AppOptions = {}) {
 
   type Handler<R extends Request> = (req: R, me: string) => Response | Promise<Response>;
 
+  function clientIP(req: Request, server: Bun.Server<unknown>): string {
+    const peer = server.requestIP(req)?.address;
+    // The Caddy deployment binds Bun to IPv4 loopback; public listeners must not trust this header.
+    if (config.hostname === "127.0.0.1" && peer === "127.0.0.1") {
+      const forwarded = req.headers.get("X-Forwarded-For");
+      const last = forwarded?.slice(forwarded.lastIndexOf(",") + 1).trim();
+      if (last && isIP(last)) return last;
+    }
+    return peer ?? "unknown";
+  }
+
   /** Wrap a route: map errors to JSON, log, and (unless public) require a session. */
-  function route<R extends Request>(handler: Handler<R>, opts: { public?: boolean; logPath?: string; allowOutdated?: boolean } = {}) {
-    return async (req: R): Promise<Response> => {
+  function route<R extends Request>(handler: Handler<R>, opts: {
+    public?: boolean;
+    logPath?: string;
+    allowOutdated?: boolean;
+    limits?: readonly RateLimitPolicy[] | ((req: R) => readonly RateLimitPolicy[]);
+  } = {}) {
+    return async (req: R, server: Bun.Server<unknown>): Promise<Response> => {
       const started = performance.now();
       const pathname = new URL(req.url).pathname;
       const path = opts.logPath ?? pathname;
@@ -711,9 +731,19 @@ export function createApp(config: Config, opts: AppOptions = {}) {
           }, 426);
         } else {
           const me = accounts.sessionUser(bearer(req));
-          res = !me && !opts.public
-            ? json({ error: "Sign in to continue." }, 401)
-            : await handler(req, me ?? "");
+          if (!me && !opts.public) {
+            res = json({ error: "Sign in to continue." }, 401);
+          } else {
+            const policies = typeof opts.limits === "function" ? opts.limits(req) : opts.limits;
+            const retryAfter = policies && config.rateLimitMultiplier > 0
+              ? rateLimit(policies, clientIP(req, server), me ?? "") : null;
+            if (retryAfter === null) {
+              res = await handler(req, me ?? "");
+            } else {
+              res = json({ error: "Too many requests. Please try again later." }, 429);
+              res.headers.set("Retry-After", String(retryAfter));
+            }
+          }
         }
       } catch (e) {
         if (e instanceof AuthError) res = json({ error: e.message }, e.status);
@@ -725,7 +755,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
           res = json({ error: "Something went wrong." }, 500);
         }
       }
-      if (config.logRequests && (path !== "/api/state" || res.status === 426 || res.status >= 500)) {
+      if (res.status === 429 || (config.logRequests && (path !== "/api/state" || res.status === 426 || res.status >= 500))) {
         const ms = Math.round(performance.now() - started);
         console.log(`${req.method} ${path} ${res.status} ${ms}ms${build && build > 0 ? ` build=${build}` : ""}`);
       }
@@ -734,6 +764,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
   }
 
   const pub = { public: true };
+  const inviteWrite = { limits: ["invites"] as const };
   type WithId = Request & { params: { id: string } };
 
   const react = route<WithId>(async (req, me) => {
@@ -790,7 +821,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
                                           req.headers.get("user-agent") ?? "", String(data.invite ?? ""));
         if (signed.group_id !== null) push.badges([signed.user.id]);
         return json(signed);
-      }, pub),
+      }, { ...pub, limits: ["signIn"] }),
     },
     "/api/auth/logout": {
       POST: route((req) => {
@@ -851,7 +882,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         const bytes = new Uint8Array(await req.arrayBuffer());
         accounts.setPhoto(me, bytes, (change) => asUser(me, change));
         return json(accounts.mePayload(me));
-      }),
+      }, { limits: ["photos"] }),
       DELETE: route((_req, me) => {
         accounts.removePhoto(me, (change) => asUser(me, change));
         return json(accounts.mePayload(me));
@@ -1103,7 +1134,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
           return (!reset && accounts.chatLink(id)) || accounts.resetChatLink(id, me);
         });
         return json({ link }, 201);
-      }),
+      }, inviteWrite),
       DELETE: route<WithId>((req, me) => {
         db.run("DELETE FROM chat_invite_links WHERE group_id = ?", [linkGroup(req.params.id, me)]);
         return json({ link: null });
@@ -1118,7 +1149,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         const { email } = await readJson(req);
         const { invite, token } = asUser(me, () => accounts.createInvite(me, email));
         return json({ invite: { ...invite, url: `${config.publicUrl}/invite/${token}` } }, 201);
-      }),
+      }, inviteWrite),
     },
     // Someone who's already in opens an invite link: connect them with the inviter.
     "/api/invites/accept": {
@@ -1127,7 +1158,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         const id = asUser(me, () => accounts.joinWithInvite(me, String(token ?? "")));
         if (id !== null) push.badges([me]); // the chat's links land in their To Watch
         return json({ group: id === null ? null : getGroup(id, me) });
-      }),
+      }, inviteWrite),
     },
     "/api/invites/kind/:token": {
       GET: route<Request & { params: { token: string } }>((req) => json({ open: !!accounts.openInvite(req.params.token) }),
@@ -1151,7 +1182,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         const { request, notifyUserId } = asUser(me, () => accounts.createFriendRequest(me, email));
         if (notifyUserId && push.enabled) track(push.friendRequest(me, notifyUserId));
         return json({ request }, 201);
-      }),
+      }, inviteWrite),
     },
     "/api/friend-requests/:id": {
       DELETE: route<WithId>((req, me) => {
@@ -1218,7 +1249,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       POST: route((_req, me) => {
         asUser(me, () => accounts.resetWalletInviteToken(me));
         return json({ ok: true });
-      }),
+      }, inviteWrite),
     },
     "/invite/:token": {
       GET: (req: Request & { params: { token: string } }) => {
@@ -1273,7 +1304,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
           if (linkId !== null) push.badges([me]); // a reported link leaves To Watch
         }
         return json({ ok: true }, 201);
-      }),
+      }, { limits: ["reports"] }),
     },
 
     // One-way: the blocker stops seeing the blocked person's links, marks and reactions. The
@@ -1305,7 +1336,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         const data = await readJson(req);
         const { link, duplicate } = await addLink(data.url ?? data.text, data.note, data.group_id, me);
         return json({ link, duplicate }, duplicate ? 200 : 201);
-      }),
+      }, { limits: ["links"] }),
     },
     "/api/links/:id": {
       // Only the sender writes a link's note, so nobody someone blocked can put words under it.
@@ -1349,7 +1380,8 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         if (comment.leftToWatch) push.badges([me]);
         if (push.enabled) track(Promise.resolve().then(() => push.newComment(comment.row.id)));
         return json({ comment: comment.row }, 201);
-      }),
+      }, { limits: (req) => COMMENT_UPLOAD.test(req.headers.get("content-type") ?? "")
+        ? ["comments", "photos"] : ["comments"] }),
     },
     "/api/comments/:id": {
       PATCH: route<WithId>(async (req, me) => {

@@ -168,6 +168,7 @@ beforeAll(async () => {
     workosApi: fakeWorkOS.url.origin,
     allowPrivateNetwork: true,
     logRequests: false,
+    rateLimitMultiplier: 0,
     previewBackfillMs: 0,
     appleAppIds: ["ABCDE12345.com.yourname.links"],
   };
