@@ -7,7 +7,7 @@ enum Endpoint: String, CaseIterable, Sendable {
     case exchange, signOut, me, rename, claim, deleteAccount, state, add, seen, unseen, react, customReact, unreact, note, delete, thumbnail
     case reportLink, reportPerson, block, unblock
     case exchangeWithInvite, invites, createInvite, createEmailInvite, createChatInvite, revokeInvite, acceptInvite
-    case addToGroup, createGroup, renameGroup, addMembers, leaveGroup
+    case addToGroup, createGroup, renameGroup, addMembers, removeMember, leaveGroup
     case muteWatched, muteReactions, notifyBoth
     case setPhoto, removePhoto
     case nudge, nudgeEveryone, nudgeEmpty
@@ -21,7 +21,7 @@ enum Endpoint: String, CaseIterable, Sendable {
         case .turnOffChatLink: "DELETE"
         case .setPhoto, .customReact: "PUT"
         case .rename, .note, .renameGroup, .muteWatched, .muteReactions, .notifyBoth: "PATCH"
-        case .delete, .deleteAccount, .unblock, .revokeInvite, .leaveGroup, .removePhoto: "DELETE"
+        case .delete, .deleteAccount, .unblock, .revokeInvite, .removeMember, .leaveGroup, .removePhoto: "DELETE"
         default: "POST"
         }
     }
@@ -38,6 +38,7 @@ enum Endpoint: String, CaseIterable, Sendable {
         case .createGroup: "/api/groups"
         case .renameGroup, .leaveGroup: "/api/groups/5"
         case .addMembers: "/api/groups/5/members"
+        case .removeMember: "/api/groups/5/members/user_01JO"
         case .seen, .unseen: "/api/links/7/seen"
         case .nudge, .nudgeEveryone, .nudgeEmpty: "/api/links/7/nudge"
         case .react, .customReact, .unreact: "/api/links/7/react"
@@ -91,7 +92,7 @@ enum Endpoint: String, CaseIterable, Sendable {
         case .reportPerson: #"{"reason":"harassment","user_id":"user_01SAM"}"#
         case .block: #"{"user_id":"user_01SAM"}"#
         case .signOut, .me, .deleteAccount, .state, .delete, .thumbnail, .unblock, .invites, .revokeInvite, .leaveGroup,
-             .setPhoto, .removePhoto: nil
+             .removeMember, .setPhoto, .removePhoto: nil
         }
     }
 
@@ -112,6 +113,7 @@ enum Endpoint: String, CaseIterable, Sendable {
         case .signOut, .delete, .deleteAccount, .leaveGroup: .json(#"{"ok": true}"#)
         case .createGroup: .json(#"{"group": \#(Fixture.group())}"#, status: 201)
         case .renameGroup, .addMembers, .acceptInvite: .json(#"{"group": \#(Fixture.group())}"#)
+        case .removeMember: .json(#"{"group": \#(Fixture.group(members: #"["user_01SAM"]"#))}"#)
         case .me, .rename, .claim, .setPhoto, .removePhoto: .json(Fixture.me)
         case .muteWatched, .muteReactions, .notifyBoth: .json(Fixture.meWithNotifications())
         case .state: .json(#"{"me": "user_01SAM", "users": [\#(Fixture.sam)], "links": [\#(Fixture.link())]}"#)
@@ -181,6 +183,7 @@ enum Endpoint: String, CaseIterable, Sendable {
             #expect(group.id == 5 && group.members == ["user_01SAM", "user_01JO"] && !group.isDefault)
         case .renameGroup: #expect(try await client.renameGroup(5, to: "Cinema").name == "Film club")
         case .addMembers: _ = try await client.addMembers(["user_01AL", "user_01BO"], to: 5)
+        case .removeMember: #expect(try await client.removeMember("user_01JO", from: 5).members == ["user_01SAM"])
         case .leaveGroup: try await client.leaveGroup(5)
         case .setPhoto: _ = try await client.setPhoto(Data([0xFF, 0xD8, 0xFF]))
         case .removePhoto: _ = try await client.removePhoto()

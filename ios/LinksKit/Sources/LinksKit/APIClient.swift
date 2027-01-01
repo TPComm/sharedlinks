@@ -172,9 +172,14 @@ public struct APIClient: Sendable {
         return r.group
     }
 
-    /// Adds people already in Links. Nobody can remove anyone else; they can only leave.
+    /// Adds people already in Links.
     public func addMembers(_ members: [String], to id: Int) async throws -> LinkGroup {
         let r: GroupEnvelope = try await send("POST", "api/groups/\(id)/members", json: ["members": members])
+        return r.group
+    }
+
+    public func removeMember(_ userID: String, from groupID: Int) async throws -> LinkGroup {
+        let r: GroupEnvelope = try await send("DELETE", "api/groups/\(groupID)/members", component: userID)
         return r.group
     }
 

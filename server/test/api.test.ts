@@ -2109,6 +2109,73 @@ describe("group chats", () => {
     expect(await (await fetch(`${api}/api/invites/kind/${reset.data.link.url.split("/invite/")[1]}`)).json()).toEqual({ open: false });
   });
 
+  test("a creator can remove a member without deleting their contributions or direct chat", async () => {
+    const chat = (await call("/api/groups", { token: ann, body: { members: [boId, cyId] } })).data.group;
+    const direct = (await state(bo)).groups.find((g: any) => g.direct && g.members.includes(annId));
+    const sent = await call("/api/links", {
+      token: bo, body: { url: `${origin}/plain?n=removed-member`, group_id: chat.id },
+    });
+    expect(sent.status).toBe(201);
+    const path = `/api/links/${sent.data.link.id}`;
+    const comment = await call(`${path}/comments`, { token: bo, body: { body: "Keep this comment" } });
+    expect(comment.status).toBe(201);
+    expect((await call(`${path}/react`, { token: bo, body: { emoji: "🔥" } })).status).toBe(200);
+    expect((await call(`${path}/favorite`, { token: bo, method: "PUT" })).data.link.favorited_at).toBeNumber();
+    const before = (await state(ann)).links.find((l: any) => l.id === sent.data.link.id);
+    expect(before.reactions[boId]).toBe("🔥");
+    expect(before.seen[boId]).toBeNumber();
+
+    const encoded = `%${boId.charCodeAt(0).toString(16)}${encodeURIComponent(boId.slice(1))}`;
+    const removed = await call(`/api/groups/${chat.id}/members/${encoded}`, { token: ann, method: "DELETE" });
+    expect(removed.status).toBe(200);
+    expect(removed.data.group.members.sort()).toEqual([annId, cyId].sort());
+    const after = await state(bo);
+    expect(after.groups.find((g: any) => g.id === direct.id)).toEqual(direct);
+    expect(after.groups.some((g: any) => g.id === chat.id)).toBe(false);
+    expect(after.links.some((l: any) => l.id === sent.data.link.id)).toBe(false);
+    expect((await call(`/api/state?group_id=${chat.id}`, { token: bo })).status).toBe(404);
+    expect((await call(`${path}/comments`, { token: bo })).status).toBe(404);
+    expect((await call(`${path}/comments`, { token: ann })).data.comments).toContainEqual(comment.data.comment);
+    const remaining = (await state(ann)).links.find((l: any) => l.id === sent.data.link.id);
+    expect(remaining).toMatchObject({ id: before.id, added_by: boId, reactions: before.reactions, seen: before.seen });
+    expect((await call(`/api/groups/${chat.id}/link`, { token: ann })).data.link).toBeNull();
+    expect((await call(`/api/groups/${chat.id}/members`, { token: ann, body: { members: [boId] } })).status).toBe(200);
+    expect((await state(bo)).links.find((l: any) => l.id === sent.data.link.id)).not.toHaveProperty("favorited_at");
+  });
+
+  test("removing a member resets an existing invite link", async () => {
+    const chat = (await call("/api/groups", { token: ann, body: { members: [boId] } })).data.group;
+    const path = `/api/groups/${chat.id}/link`;
+    const made = await call(path, { token: bo, method: "POST" });
+    expect(made.status).toBe(201);
+    const old = made.data.link.url.split("/invite/")[1];
+    expect((await call(`/api/groups/${chat.id}/members/${boId}`, { token: ann, method: "DELETE" })).status).toBe(200);
+    const { link } = (await call(path, { token: ann })).data;
+    expect(link.created_by).toBe(annId);
+    expect(link.url).not.toBe(made.data.link.url);
+    const accept = (token: string) => call("/api/invites/accept", { token: bo, body: { token } });
+    expect((await accept(old)).status).toBe(404);
+    expect((await accept(link.url.split("/invite/")[1])).data.group.id).toBe(chat.id);
+  });
+
+  test("only the creator can remove another current member of an ordinary group", async () => {
+    const chat = (await call("/api/groups", { token: ann, body: { members: [boId] } })).data.group;
+    const remove = (id: number, target: string, token = ann) =>
+      call(`/api/groups/${id}/members/${target}`, { token, method: "DELETE" });
+    expect(await remove(chat.id, annId, bo)).toMatchObject({
+      status: 403, data: { error: "Only the chat creator can remove members." },
+    });
+    expect((await remove(chat.id, annId, cy)).status).toBe(404);
+    expect((await remove(chat.id, annId)).status).toBe(400);
+    expect((await remove(chat.id, cyId)).status).toBe(404);
+    const before = await state(ann);
+    const direct = before.groups.find((g: any) => g.direct && g.members.includes(boId));
+    const everyone = before.groups.find((g: any) => g.default);
+    expect((await remove(direct.id, boId)).status).toBe(400);
+    expect((await remove(everyone.id, boId)).status).toBe(400);
+    expect((await state(ann)).groups.find((g: any) => g.id === chat.id)).toEqual(chat);
+  });
+
   test("chat links enforce the same member cap as adding people", async () => {
     const chat = (await call("/api/groups", { token: ann, body: { name: "Full" } })).data.group;
     const db = new Database(join(dataDir, "links.db"));

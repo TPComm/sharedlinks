@@ -87,6 +87,8 @@ itself off, and TipKit tips then point out the gestures once each.
 
 In a chat's info, create and share an **Invite Link** so friends can open the link in Links and
 sign in or create an account to join. Joining this way doesn't create one-to-one chats.
+If you created a group chat, use **Chat Info → People** to remove a member. Their past links
+and comments stay, your 1-on-1 chat is untouched, and any active group invite link is reset.
 
 In **Chat Info**, any group member can set, change, or remove the group's emoji icon. The icon
 appears next to the chat name in the chat picker and Chats list. The chat shows who changed the
@@ -514,7 +516,8 @@ Non-API pages are unaffected, and authenticated clients can always revoke a sess
 | POST | `/api/links` | `{url, note?, group_id?}`; `url` may be any text containing a link; without `group_id` (apps from before chats) it goes to the default chat, or my only chat if I left that → `{link, duplicate}` (a duplicate only within the same chat) |
 | POST | `/api/groups` | `{name?, members?, icon?}` (user ids; I'm added) → 201 `{group}`. An empty name means the app names it after its members; up to 50 people. Setting an initial icon (one emoji) adds a change notice |
 | PATCH | `/api/groups/:id` | `{name?, icon?, muted?, muted_until?}` (at least one) → `{group}`. Any group member can set the icon to one emoji or clear it with null or an empty string; only actual changes add a notice. Direct chats can't have an icon. `muted: true` mutes indefinitely with an omitted/null deadline, or until `muted_until` (finite future Unix seconds); `muted: false` clears the deadline. A deadline alone updates the existing mute's deadline. Muting affects only me and suppresses new-link, comment and watched/reaction alerts, not Queue counts or badges |
-| POST | `/api/groups/:id/members` | `{members}`: any group member adds people who are in Links → `{group}`. The legacy Everyone chat and direct chats cannot accept more members. Direct chats cannot be renamed. Nobody removes anyone else |
+| POST | `/api/groups/:id/members` | `{members}`: any group member adds people who are in Links → `{group}`. The legacy Everyone chat and direct chats cannot accept more members. Direct chats cannot be renamed. |
+| DELETE | `/api/groups/:id/members/:userId` | The group creator removes another member → `{group}`. Past links and comments, and existing 1-on-1 chats, stay. An active group invite link is reset. Not available for direct chats or Everyone |
 | GET | `/api/groups/:id/link` | Any chat member fetches `{link: {url, created_at, created_by} \| null}`; returns `{link: null}` when chat invite links are disabled. Default and direct chats refused (400), non-members get 404 |
 | POST | `/api/groups/:id/link` | Create a reusable chat invite link or return the existing one → 201 `{link}`. Only `{reset: true}` replaces it, stopping the old URL immediately. Only people already on Links can join; default chat refused. 403 when chat invite links are disabled |
 | DELETE | `/api/groups/:id/link` | Turn off the chat invite link → `{link: null}` |

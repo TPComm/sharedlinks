@@ -6,7 +6,7 @@ import SwiftUI
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
     case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
-    case appIcon, friendRequests, personSheet, notificationActions, groupIcons, profilePhotoCrop, clipboardBanner
+    case appIcon, friendRequests, personSheet, notificationActions, groupIcons, profilePhotoCrop, clipboardBanner, removeGroupMember
 
     var id: String { rawValue }
 
@@ -130,6 +130,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .clipboardBanner:
             Page(symbol: "doc.on.clipboard", title: "Send Copied Links in One Tap",
                  body: "Copy a link in another app and open Links to send it to your current chat with one tap. Turn it off any time in Profile → Settings → Copied link banner.",
+                 action: nil)
+        case .removeGroupMember:
+            Page(symbol: "person.badge.minus", title: "Remove a Group Member",
+                 body: "If you created a group chat, open Chat Info → People and tap Remove next to a member. Their past links and comments stay in the chat. Any active invite link is reset.",
                  action: nil)
         }
     }
