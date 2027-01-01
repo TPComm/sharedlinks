@@ -4,7 +4,7 @@ export class BadRequest extends Error {}
 
 const URL_RE = /https?:\/\/[^\s<>"']+/i;
 const BARE_RE = /\b(?:[\w-]+\.)+[a-z]{2,}\/[^\s<>"']*/i;
-const TRACKING_RE = /^(utm_\w+|igsh|igshid|fbclid|gclid|si|feature|ref|ref_src)$/;
+const TRACKING_RE = /^(utm_\w+|igsh|igshid|fbclid|gclid|si|feature|ref|ref_src|share_id|mibextid|xmt)$/;
 /**
  * Tracking that only one platform adds. Elsewhere the same names mean something: WordPress's
  * ?s= is a search and YouTube's ?t= a start time. X's share sheet adds ?s=20&t=<per-share token>.

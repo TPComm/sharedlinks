@@ -120,6 +120,7 @@ describe("normalize", () => {
     ["https://old.reddit.com/r/a/?ref=x", "https://old.reddit.com/r/a", "reddit"],
     ["https://redd.it/abc", "https://redd.it/abc", "reddit"],
     ["https://m.facebook.com/watch/?v=123&fbclid=x", "https://www.facebook.com/watch?v=123", "facebook"],
+    ["https://m.facebook.com/watch/?mibextid=abc&v=123&xmt=def", "https://www.facebook.com/watch?v=123", "facebook"],
     ["https://fb.watch/abc/?ref=x", "https://fb.watch/abc", "facebook"],
     // X keeps its host as given. Its share sheet adds s= and a per-share t= token, in either order.
     ["https://x.com/a/status/1?s=20&t=abc", "https://x.com/a/status/1", "x"],
@@ -129,6 +130,9 @@ describe("normalize", () => {
     ["http://Example.com:8080/a/b/?utm_medium=x&page=2", "http://example.com:8080/a/b?page=2", "web"],
     ["https://example.com/?gclid=1&fbclid=2&igshid=3&igsh=4&ref=5&ref_src=6&si=8&feature=9&utm_campaign=10&q=keep",
       "https://example.com/?q=keep", "web"],
+    ["https://example.com/video?share_id=abc&page=2&share_id=def&share_id_hint=keep",
+      "https://example.com/video?page=2&share_id_hint=keep", "web"],
+    ["https://example.com/video?share_id=&mibextid&xmt=", "https://example.com/video", "web"],
     // s= and t= are only tracking on X: a WordPress search, a video's start time.
     ["https://blog.example.com/?s=pasta", "https://blog.example.com/?s=pasta", "web"],
     ["https://example.com/video?t=90", "https://example.com/video?t=90", "web"],
