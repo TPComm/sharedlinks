@@ -1573,7 +1573,7 @@ final class LinksUITests: XCTestCase {
         app.openInApp(invites[0])
         let invited = app.descendants(matching: .any)["invited"]
         XCTAssert(invited.waitForExistence(timeout: 10))
-        let chatCopy = "You’re invited to a chat. Sign in to join, or create an account and open this link again."
+        let chatCopy = "You’re invited to a chat. Sign in or create an account to join."
         let resolved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", chatCopy), object: invited)
         wait(for: [resolved], timeout: 10)
         XCTAssert(app.buttons["Create Account"].exists)
