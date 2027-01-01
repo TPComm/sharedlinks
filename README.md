@@ -461,6 +461,18 @@ The app then asks "Were you one of these?" (or offers Claim Earlier Links… in 
 and moves that person's links, comments, watched marks and reactions to the account. `claimable` lists only
 the legacy people approved for your account.
 
+## Admin update notifications
+
+Set `ADMIN_EMAILS` to a comma-separated list of verified WorkOS email addresses (case-insensitive).
+With no addresses configured, `/admin` and its subpaths return 403. On the VPS, set it in
+`/etc/links/links.env` and restart `links.service`, or pass it to `deploy/setup.sh`.
+The browser uses the same WorkOS redirect as the iOS app; no additional redirect URI is needed.
+
+Open `/admin`, sign in, and enter a title and message. To notify older builds, enter an exclusive
+build cutoff. Devices whose session hasn't reported an `X-Links-Build` yet are included. Review
+the number of matching active devices and confirm before sending. Results count APNs acceptances
+and failures, not deliveries; sending requires APNs credentials on the server.
+
 ## API
 
 API endpoints except sign-in need `Authorization: Bearer <session token>`; pages marked public do not.
@@ -484,7 +496,11 @@ Non-API pages are unaffected, and authenticated clients can always revoke a sess
 | GET | `/app-preview.png` | public iPhone app screenshot with fictional sample data, embedded in the server binary for the landing page |
 | GET | `/share-sheet.webp`, `/queue-widget.webp`, `/link-reactions.webp` | public cropped iPhone screenshots with fictional sample data, embedded in the server binary for the landing page |
 | GET | `/auth/authorize` | `?code_challenge=&state=[&screen_hint=sign-up]` → redirects to AuthKit |
-| GET | `/auth/callback` | AuthKit's redirect; bounces to `sharedlinks://auth/callback?code=…` |
+| GET | `/auth/callback` | AuthKit's redirect; completes browser admin sign-in or bounces to `sharedlinks://auth/callback?code=…` |
+| GET | `/admin`, `/admin/login` | Update notification panel and WorkOS sign-in; enabled only with `ADMIN_EMAILS` |
+| POST | `/admin/logout` | Ends the browser's admin session |
+| GET | `/admin/api/push/preview` | Admin only; optional `?olderThanBuild=<positive integer>` → `{devices, users, pushEnabled, olderThanBuild}` |
+| POST | `/admin/api/push` | Admin only; JSON `{title, body, olderThanBuild?}` → `{matched, users, sent, failed, pushEnabled}` |
 | POST | `/api/auth/token` | `{code, code_verifier, invite?}` → `{token, user, claimable, group_id}`; new accounts start without chats unless they redeem a personal, Wallet or reusable chat invite via its link token. `group_id` is the chat they joined (null if none, including a full chat). With open sign-up disabled, new users without a valid personal or Wallet invite get 403 |
 | POST | `/api/auth/logout` | ends this session (and removes its device tokens) |
 | POST | `/api/devices` | `{token, env}`: this session's APNs device token (hex), `env` is `sandbox` or `production` → `{ok, push}` (`push`: whether the server sends any). Registering a token again moves it to this session |

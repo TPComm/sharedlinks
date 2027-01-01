@@ -14,6 +14,7 @@ describe("configFromEnv", () => {
       workosClientId: "",
       workosApiKey: "",
       workosApi: "https://api.workos.com",
+      adminEmails: [],
       allowOpenSignup: true,
       allowChatInviteLinks: true,
       allowCommentPhotos: true,
