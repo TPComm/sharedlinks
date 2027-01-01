@@ -106,18 +106,11 @@ private struct CustomReactionPicker: View {
     @State private var emoji = ""
     let pick: (String) -> Void
 
-    // Only the server has the full standard emoji sequence table.
-    private var canReact: Bool {
-        guard emoji.utf8.count <= 64, emoji.count == 1,
-              let first = emoji.unicodeScalars.first, first.properties.isEmoji else { return false }
-        return !first.isASCII || emoji.unicodeScalars.last == "\u{20E3}"
-    }
-
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    EmojiKeyboardField(text: $emoji)
+                    EmojiKeyboardField(text: $emoji, identifier: "reaction.emoji")
                         .frame(minHeight: 44)
                 } footer: {
                     Text("Choose or paste one emoji.")
@@ -129,7 +122,7 @@ private struct CustomReactionPicker: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("React") { pick(emoji) }
-                        .disabled(!canReact)
+                        .disabled(!EmojiKeyboardField.canSubmit(emoji))
                         .accessibilityIdentifier("reaction.confirm")
                 }
             }
@@ -137,15 +130,23 @@ private struct CustomReactionPicker: View {
     }
 }
 
-private struct EmojiKeyboardField: UIViewRepresentable {
+struct EmojiKeyboardField: UIViewRepresentable {
     @Binding var text: String
+    let identifier: String
+
+    // Only the server has the full standard emoji sequence table.
+    static func canSubmit(_ emoji: String) -> Bool {
+        guard emoji.utf8.count <= 64, emoji.count == 1,
+              let first = emoji.unicodeScalars.first, first.properties.isEmoji else { return false }
+        return !first.isASCII || emoji.unicodeScalars.last == "\u{20E3}"
+    }
 
     func makeUIView(context: Context) -> UITextField {
         let field = EmojiTextField()
         field.font = .systemFont(ofSize: 28)
         field.placeholder = "Emoji"
         field.accessibilityLabel = "Emoji"
-        field.accessibilityIdentifier = "reaction.emoji"
+        field.accessibilityIdentifier = identifier
         field.autocorrectionType = .no
         field.spellCheckingType = .no
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)

@@ -190,15 +190,26 @@ private struct LinkList: View {
                                                       sharedDuring: filters?.date.range(at: date, calendar: calendar))
         let copiedLinkTarget = tab == .toWatch && query.isEmpty && model.clipboardBanner.isShowing
             ? model.clipboardTargetChat : nil
+        let changes = search == nil ? chat.map { model.inbox.iconChanges(in: $0) } ?? [] : []
         return List {
-            Section {
-                if let copiedLinkTarget {
+            if let copiedLinkTarget {
+                Section {
                     clipboardBanner(to: copiedLinkTarget)
                         .listRowSeparator(.hidden)
-                    if links.isEmpty {
-                        emptyState
+                }
+            }
+            if !changes.isEmpty {
+                Section {
+                    ForEach(changes) { event in
+                        GroupIconNotice(event: event)
                             .listRowSeparator(.hidden)
                     }
+                }
+            }
+            Section {
+                if copiedLinkTarget != nil && links.isEmpty && changes.isEmpty {
+                    emptyState
+                        .listRowSeparator(.hidden)
                 }
                 if filter == .watched && query.isEmpty,
                    !model.inbox.throwbacks(in: model.chat, now: date, minimumAge: ThrowbackCard.minimumAge).isEmpty {
@@ -208,6 +219,9 @@ private struct LinkList: View {
                 }
                 ForEach(links) { link in
                     LinkRow(link: link, tab: tab)
+                }
+                if links.isEmpty && !changes.isEmpty {
+                    emptyState.listRowSeparator(.hidden)
                 }
             } header: {
                 if let search {
@@ -225,7 +239,7 @@ private struct LinkList: View {
         .animation(.default, value: links.map(\.id))
         .refreshable { await model.refresh() }
         .overlay {
-            if links.isEmpty && copiedLinkTarget == nil { emptyState }
+            if links.isEmpty && changes.isEmpty && copiedLinkTarget == nil { emptyState }
         }
         .sheet(isPresented: $inviting, onDismiss: { model.showTourIfNeeded() }) {
             InviteSheet()

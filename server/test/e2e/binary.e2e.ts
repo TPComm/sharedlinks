@@ -311,7 +311,9 @@ describe("a day with Links", () => {
     const home = await call("/");
     expect(home.status).toBe(200);
     expect(home.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(home.text).toContain("Good finds.");
+    expect(home.text).toContain('Every app,<br><em>one inbox.</em>');
+    expect(home.text).toContain("A recipe in Safari, an article on Reddit, a video on TikTok.");
+    expect(home.text).not.toContain("testflight.apple.com");
     expect(home.text).toContain('href="sharedlinks://inbox"');
     expect((await call("/icon.png")).headers.get("content-type")).toBe("image/png");
     expect(home.text).toContain('src="/app-preview.png"');
@@ -329,6 +331,35 @@ describe("a day with Links", () => {
       expect(signature).toMatch(/^RIFF[\s\S]{4}WEBP$/);
     }
     expect(await call("/nope")).toMatchObject({ status: 404, data: { error: "Not found" } });
+  });
+
+  e2e("renders a public shared link without its private chat details", async () => {
+    const dataDir = join(tmp, "public-link");
+    const publicServer = await startServer("public link page", binary, {
+      cwd, env: env({ DATA_DIR: dataDir, APP_STORE_ID: "6700000000" }),
+    });
+    try {
+      const session = await cli(dataDir, "mint-session", "sender@example.com", "Private Sender");
+      expect(session.code, session.logs()).toBe(0);
+      const token = session.stdout.trim();
+      const group = await request(publicServer.url, "/api/groups", { token, body: { name: "Private Recipe Chat" } });
+      expect(group.status, group.text).toBe(201);
+      const url = "https://www.reddit.com/r/recipes/comments/example/soup";
+      const added = await request(publicServer.url, "/api/links", {
+        token, body: { url, group_id: group.data.group.id, note: "Private recipe note" },
+      });
+      expect(added.status, added.text).toBe(201);
+      const page = await request(publicServer.url, new URL(added.data.link.share_url).pathname);
+      expect(page.status).toBe(200);
+      expect(page.text).toContain(`href="${url}">Open on Reddit</a>`);
+      expect(page.text).toContain("@media (prefers-color-scheme: dark)");
+      expect(page.text).toContain('<footer>Shared with you on Links · <a href="https://apps.apple.com/app/id6700000000">Get the app</a></footer>');
+      for (const privateText of ["Private Sender", "Private Recipe Chat", "Private recipe note"]) {
+        expect(page.text).not.toContain(privateText);
+      }
+    } finally {
+      await publicServer.stop();
+    }
   });
 
   e2e("needs a session for everything but signing in", async () => {
@@ -650,7 +681,7 @@ describe("a day with Links", () => {
     const snapshot = new Database(file, { readonly: true });
     try {
       expect(snapshot.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
-      expect(snapshot.query("PRAGMA user_version").get()).toEqual({ user_version: 27 });
+      expect(snapshot.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
       expect(snapshot.query("SELECT id, url FROM links ORDER BY id").all())
         .toEqual(live.links.map((l: any) => ({ id: l.id, url: l.url })).sort((a: any, b: any) => a.id - b.id));
       expect(snapshot.query("SELECT name FROM users WHERE id = ?").get(alice.id)).toEqual({ name: "Ally A" });
@@ -741,10 +772,10 @@ describe("upgrading a database from the web-app days (v0)", () => {
     if (server?.running) await server.stop();
   });
 
-  e2e("migrates to user_version 27 and keeps the history under legacy people", async () => {
+  e2e("migrates to user_version 28 and keeps the history under legacy people", async () => {
     const db = new Database(join(dataDir, "links.db"), { readonly: true });
     try {
-      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 27 });
+      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 28 });
       expect((db.query("SELECT sql FROM sqlite_master WHERE name = 'links'").get() as { sql: string }).sql).toContain("AUTOINCREMENT");
       expect(db.query("SELECT name FROM sqlite_master WHERE name = 'people'").get()).toBeNull();
     } finally {

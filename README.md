@@ -87,6 +87,10 @@ itself off, and TipKit tips then point out the gestures once each.
 
 In a chat's info, create and share an **Invite Link** so friends with a Links account can join. New users can create an account, then open the chat link again to join.
 
+In **Chat Info**, any group member can set, change, or remove the group's emoji icon. The icon
+appears next to the chat name in the chat picker and Chats list. The chat shows who changed the
+icon, even before anyone sends a link. One-to-one chats don't have group icons.
+
 In **Profile → People**, tap **Add Invite Pass to Wallet** for a reusable invitation. Each friend
 who scans its QR code and opens the invite in Links gets a private chat with you, not Everyone.
 Use **Reset Invite QR Code** to stop the old code from working, then add the updated pass to
@@ -255,6 +259,10 @@ A build that doesn't come up healthy is rolled back automatically; the last good
 `links-server.prev`. Re-running `setup.sh` only changes the settings you pass. The OS and Caddy patch themselves; Bun's
 runtime is inside the binary, so run `bun upgrade && deploy/deploy.sh …` about once a month.
 
+The [Healthz uptime check](https://github.com/TPComm/sharedlinks/actions/workflows/uptime.yml)
+probes `https://links.tpcomm.co/healthz` from GitHub Actions every 15 minutes and fails if it
+doesn't get HTTP 200 with `ok` after retries. You can run it manually from the Actions tab.
+
 **Server kill switches:** all three features are on by default. Set the corresponding variable to
 `0` or `false` (case-insensitive) in `/etc/links/links.env` and restart `links.service`. You can
 also pass these variables to `deploy/setup.sh`. Set a value to `1` to turn the feature back on.
@@ -264,6 +272,22 @@ also pass these variables to `deploy/setup.sh`. Set a value to `1` to turn the f
 | `ALLOW_OPEN_SIGNUP` | New users need a valid personal or Wallet invite. Existing members can still sign in. |
 | `ALLOW_CHAT_INVITE_LINKS` | Reusable chat invite links can't be created, rotated, or opened, but chat members can still delete existing links. Links that aren't deleted work again when re-enabled. Personal and Wallet invites are unaffected. |
 | `ALLOW_COMMENT_PHOTOS` | New photo comments are refused. Text comments and existing photos still work. |
+
+**API rate limits:** `RATE_LIMIT_MULTIPLIER` scales the limits below (default `1`;
+`0` disables them). Set it in `/etc/links/links.env` and restart `links.service`, or pass it to
+`deploy/setup.sh`. Scaled limits round down, with a minimum of one request when enabled.
+
+| Action | Window | Per account | Per IP |
+| --- | --- | --- | --- |
+| Send links | 10 minutes | 60 | 120 |
+| Post comments | 10 minutes | 120 | 240 |
+| Upload profile or comment photos | 10 minutes | 30 | 60 |
+| File reports | 1 hour | 20 | 40 |
+| Create or accept invites, create or rotate chat invite links, send friend requests, reset Wallet invites | 10 minutes | 30 | 60 |
+| Sign-in token exchange | 10 minutes | — | 30 |
+
+Photo comments count toward both comment and photo limits. Requests over a limit receive HTTP
+`429` with `Retry-After` in seconds. Read, sync and Swipe Through requests aren't limited.
 
 Daily Catch-Up is off by default. `GET /api/me` includes `notifications.catchup`: `null` or
 `{"time":"08:00","timeZone":"Australia/Sydney"}`. PATCH the same shape inside `notifications`
@@ -468,11 +492,11 @@ Non-API pages are unaffected, and authenticated clients can always revoke a sess
 | PUT/DELETE | `/api/me/photo` | PUT's body is my profile photo itself, a JPEG or PNG up to 2 MB and 4096px a side (the app sends a 512px JPEG); it replaces the WorkOS picture as my `avatar` everywhere, at a new `/photos/:token` address each time. DELETE goes back to initials. Both return what `GET /api/me` does |
 | GET | `/photos/:token` | A profile photo, no sign-in needed (`AsyncImage` sends none): the address is random and stops working once its photo is replaced or removed, or its account deleted |
 | POST | `/api/me/claim` | `{id}` of a legacy person in my `claimable` (one `links-server claim` approved for my account) |
-| GET | `/api/state` | `{me, users, groups, links, blocked}`: `users` is only people I share a chat with, plus anyone named on a link in my chats and people I blocked; the chats I'm in (`{id, name, created_by, created_at, default, direct, members, muted, muted_until}`; `direct` marks a private 1:1 chat; my effective mute and its Unix-seconds deadline, null when unmuted or indefinite) and their links (each with its `group_id`), without links I reported or that people I blocked sent, and without blocked people's watched marks and reactions; `?group_id=` for one chat's links |
+| GET | `/api/state` | `{me, users, groups, links, blocked, group_events}`: `users` is only people I share a chat with, plus anyone named on a link or notice in my chats and people I blocked; the chats I'm in (`{id, name, icon, created_by, created_at, default, direct, members, muted, muted_until}`; `icon` is an emoji or null, `direct` marks a private 1:1 chat; my effective mute and its Unix-seconds deadline, null when unmuted or indefinite) and their links (each with its `group_id`), without links I reported or that people I blocked sent, and without blocked people's watched marks and reactions. `group_events` lists icon changes newest first (`{id, group_id, actor, kind: "icon", value, created_at}`, where `actor` is a user id, `value` is the new emoji or null, and `created_at` is Unix seconds), excluding blocked actors. Use `?group_id=` to scope the links and events to one chat |
 | GET | `/api/activity` | `{items, has_more, next}`: others' comments on visible links and reactions/seen marks on links I sent; excludes blocked people and reported comments. Items are `{kind, link_id, person, at}` (`kind` is `comment`, `reaction` or `seen`) with `comment_id, snippet` for comments (first 120 characters), or `emoji` for reactions. Newest first, ties by kind then descending ID then person. Pass the opaque `next` as `?cursor=` for exact pagination including timestamp ties (`next` is null on the final page); `?before=` optionally filters to strictly older Unix seconds, `&limit=` is 1–100 (default 50). Legacy reactions without timestamps are omitted. |
 | POST | `/api/links` | `{url, note?, group_id?}`; `url` may be any text containing a link; without `group_id` (apps from before chats) it goes to the default chat, or my only chat if I left that → `{link, duplicate}` (a duplicate only within the same chat) |
-| POST | `/api/groups` | `{name?, members?}` (user ids; I'm added) → 201 `{group}`. An empty name means the app names it after its members; up to 50 people |
-| PATCH | `/api/groups/:id` | `{name?, muted?, muted_until?}` (at least one): rename the chat or change only my mute → `{group}`. `muted: true` mutes indefinitely with an omitted/null deadline, or until `muted_until` (finite future Unix seconds); `muted: false` clears the deadline. A deadline alone updates the existing mute's deadline. Muting suppresses new-link, comment and watched/reaction alerts, not Queue counts or badges |
+| POST | `/api/groups` | `{name?, members?, icon?}` (user ids; I'm added) → 201 `{group}`. An empty name means the app names it after its members; up to 50 people. Setting an initial icon (one emoji) adds a change notice |
+| PATCH | `/api/groups/:id` | `{name?, icon?, muted?, muted_until?}` (at least one) → `{group}`. Any group member can set the icon to one emoji or clear it with null or an empty string; only actual changes add a notice. Direct chats can't have an icon. `muted: true` mutes indefinitely with an omitted/null deadline, or until `muted_until` (finite future Unix seconds); `muted: false` clears the deadline. A deadline alone updates the existing mute's deadline. Muting affects only me and suppresses new-link, comment and watched/reaction alerts, not Queue counts or badges |
 | POST | `/api/groups/:id/members` | `{members}`: any group member adds people who are in Links → `{group}`. The legacy Everyone chat and direct chats cannot accept more members. Direct chats cannot be renamed. Nobody removes anyone else |
 | GET | `/api/groups/:id/link` | Any chat member fetches `{link: {url, created_at, created_by} \| null}`; returns `{link: null}` when chat invite links are disabled. Default and direct chats refused (400), non-members get 404 |
 | POST | `/api/groups/:id/link` | Create a reusable chat invite link or return the existing one → 201 `{link}`. Only `{reset: true}` replaces it, stopping the old URL immediately. Only people already on Links can join; default chat refused. 403 when chat invite links are disabled |

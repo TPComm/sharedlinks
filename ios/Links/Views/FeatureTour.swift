@@ -6,7 +6,7 @@ import SwiftUI
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
     case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
-    case appIcon, friendRequests, personSheet, notificationActions, clipboardBanner
+    case appIcon, friendRequests, personSheet, notificationActions, groupIcons, clipboardBanner
 
     var id: String { rawValue }
 
@@ -118,6 +118,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .notificationActions:
             Page(symbol: "bell", title: "Reply From Notifications",
                  body: "Press and hold a comment notification to reply. On a nudge, choose Mark as Seen or Comment without opening Links.",
+                 action: nil)
+        case .groupIcons:
+            Page(symbol: "face.smiling", title: "Give Your Group an Emoji Icon",
+                 body: "Open Chat Info to set, change or remove a group’s emoji. Anyone in the group can do it, and the chat shows who changed it.",
                  action: nil)
         case .clipboardBanner:
             Page(symbol: "doc.on.clipboard", title: "Send Copied Links in One Tap",
