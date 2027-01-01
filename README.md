@@ -29,9 +29,9 @@ open links as usual, choose **Default browser** under **Profile → Settings →
 In **Profile → Settings → App Icon**, choose the pink-and-yellow **Colorful** icon, or switch
 back to the grey-and-green **Default** icon.
 
-An invite starts a private one-to-one chat with the inviter. Once a friend joins, you can add
-them to an ordinary group or start a new group with them; people who share a group also get
-one-to-one chats. Everyone is a legacy chat: its existing members can still use it, but nobody
+An Add Friend invite starts a private one-to-one chat with the inviter. Once a friend joins, you
+can add them to an ordinary group or start a new group with them; adding people directly also
+creates one-to-one chats. Everyone is a legacy chat: its existing members can still use it, but nobody
 can add or invite new members. If you leave a group, the direct chats stay;
 leave a direct chat once you no longer share any groups with that person.
 
@@ -85,7 +85,8 @@ New people get a short **welcome tour** after their first sign-in (Profile → S
 It walks through putting Links at the front of the share sheet, with a practice share that ticks
 itself off, and TipKit tips then point out the gestures once each.
 
-In a chat's info, create and share an **Invite Link** so friends with a Links account can join. New users can create an account, then open the chat link again to join.
+In a chat's info, create and share an **Invite Link** so friends can open the link in Links and
+sign in or create an account to join. Joining this way doesn't create one-to-one chats.
 
 In **Chat Info**, any group member can set, change, or remove the group's emoji icon. The icon
 appears next to the chat name in the chat picker and Chats list. The chat shows who changed the
@@ -500,7 +501,7 @@ Non-API pages are unaffected, and authenticated clients can always revoke a sess
 | POST | `/admin/logout` | Ends the browser's admin session |
 | GET | `/admin/api/push/preview` | Admin only; optional `?olderThanBuild=<positive integer>` → `{devices, users, pushEnabled, olderThanBuild}` |
 | POST | `/admin/api/push` | Admin only; JSON `{title, body, olderThanBuild?}` → `{matched, users, sent, failed, pushEnabled}` |
-| POST | `/api/auth/token` | `{code, code_verifier, invite?}` → `{token, user, claimable, group_id}`; new accounts start without chats unless they redeem a personal or Wallet invite via its link token. `group_id` is the chat they joined through the invite (null without one). With open sign-up disabled, new users without a valid personal or Wallet invite get 403 |
+| POST | `/api/auth/token` | `{code, code_verifier, invite?}` → `{token, user, claimable, group_id}`; new accounts start without chats unless they redeem a personal, Wallet or reusable chat invite via its link token. `group_id` is the chat they joined (null if none, including a full chat). With open sign-up disabled, new users without a valid personal or Wallet invite get 403 |
 | POST | `/api/auth/logout` | ends this session (and removes its device tokens) |
 | POST | `/api/devices` | `{token, env}`: this session's APNs device token (hex), `env` is `sandbox` or `production` → `{ok, push}` (`push`: whether the server sends any). Registering a token again moves it to this session |
 | DELETE | `/api/devices/:token` | forget one of your device tokens |
@@ -554,9 +555,9 @@ Non-API pages are unaffected, and authenticated clients can always revoke a sess
 
 Each link includes `token` (its unguessable share token) and `share_url` (the absolute public `/l/:token` URL).
 `POST /api/invites/accept` also accepts reusable chat invite links: existing Links members join the
-chat (or return to it if already joined), subject to its member cap, without using the link up.
-Reset or disabled links return the same 404 as an expired personal invite. Signing up with a
-reusable chat link doesn't join the chat; once signed in, open the link again to join.
+chat (or return to it if already joined), subject to its member cap, without using the link up or
+creating one-to-one chats. Reset or disabled links return the same 404 as an expired personal
+invite. With open sign-up enabled, users who sign up with a reusable chat link join the same way.
 `POST /api/invites/accept` also accepts Wallet invite links: they start or open a private chat
 with the inviter and remain reusable until reset or the inviter's account is deleted.
 Adding a `share_url` from this server adds the original URL, with duplicate detection within the destination chat.
