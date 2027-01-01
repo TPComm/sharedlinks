@@ -100,12 +100,13 @@ export function landingPage(config: Pick<Config, "appScheme" | "appStoreId" | "p
     ? `<meta name="apple-itunes-app" content="app-id=${escapeHtml(config.appStoreId)}, app-argument=${escapeHtml(appUrl)}">`
     : "";
   const arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>';
-  const title = "Links — good finds, kept together.";
+  const title = "Links — Every app, one inbox";
+  const description = "Share links from any app to one inbox with friends. Catch up on articles, recipes, videos, posts and more when you’re ready.";
   return sitePage({
     title,
-    description: "A little shared inbox for the links you send each other. Save articles, videos, recipes and more, and catch up in your own time.",
+    description,
     metadata: `<meta property="og:title" content="${title}">
-<meta property="og:description" content="A little shared inbox for the links you send each other. For your people, not your followers.">
+<meta property="og:description" content="${escapeHtml(description)}">
 <meta property="og:type" content="website">
 <meta property="og:image" content="${escapeHtml(config.publicUrl)}/icon.png">
 ${banner}`,
@@ -114,8 +115,8 @@ ${banner}`,
     <section class="hero" aria-labelledby="headline">
       <div>
         <div class="eyebrow"><span class="dot" aria-hidden="true"></span>A little less lost in the chat</div>
-        <h1 id="headline">Good finds.<br>Better <em>together.</em></h1>
-        <p class="intro">The recipe. That video. The article you’d love.<br>A little shared inbox for the links you send each other, ready when you are.</p>
+        <h1 id="headline">Every app,<br><em>one inbox.</em></h1>
+        <p class="intro">A recipe in Safari, an article on Reddit, a video on TikTok. Send links from the iPhone share sheet to one inbox with friends, so you can catch up when you’re ready.</p>
         <div class="actions"><a class="button" href="${escapeHtml(appUrl)}">Open in Links ${arrow}</a>${store}</div>
         <p class="availability">Made for iPhone. Already have the app? Open it above.<br>New here? Create an account in the app. No invite needed.</p>
       </div>
@@ -141,7 +142,7 @@ ${banner}`,
         </div>
         <div>
           <img src="/link-reactions.webp" width="640" height="320" loading="lazy" alt="A shared article with a heart reaction and two comments">
-          <span class="number" aria-hidden="true">03 /</span><h3>Stay in the loop.</h3><p>Catch up in your own time. React, leave a comment with a photo, and see when your friends have seen what you sent.</p>
+          <span class="number" aria-hidden="true">03 /</span><h3>Stay in the loop.</h3><p>Give your group an emoji icon, react, or leave a comment with a photo. See when your friends have seen what you sent.</p>
         </div>
       </div>
     </section>`,

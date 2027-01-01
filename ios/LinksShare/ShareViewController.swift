@@ -69,7 +69,11 @@ final class ShareModel {
         snapshot = InboxSnapshot.load()
         // Picked a chat from the share sheet's suggestions row: that one, as donated by ShareSuggestions.
         let intent = context?.intent as? INSendMessageIntent
-        groupID = snapshot?.shareGroup(fromSuggestion: intent != nil, conversationID: intent?.conversationIdentifier)?.id
+        if let snapshot {
+            let lastChatID = ShareSheetChat.lastChatID(for: snapshot.me)
+            groupID = snapshot.shareGroup(fromSuggestion: intent != nil, conversationID: intent?.conversationIdentifier,
+                                          lastChatID: lastChatID)?.id
+        }
         suggestedRecipients = intent?.recipients?.compactMap(\.displayName) ?? []
         url = await sharedURL()
         if Onboarding.isPractice(url) {
@@ -142,6 +146,9 @@ final class ShareModel {
         do {
             let result = try await drafts.send(url.absoluteString, note: note, groupID: groupID,
                                                replacing: savedDraft, using: client)
+            if let token = client.token, token == SessionStore.token {
+                ShareSheetChat.recordSend(result)
+            }
             savedDraft = nil
             InboxSnapshot.update { state in
                 if !state.links.contains(where: { $0.id == result.link.id }) { state.links.insert(result.link, at: 0) }
