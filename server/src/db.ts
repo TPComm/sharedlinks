@@ -408,6 +408,8 @@ function migrateToV28(db: Database) {
     ].map(([table, columns]) => db.query(`INSERT OR IGNORE INTO ${table} (link_id, ${columns})
       SELECT ?, ${columns} FROM ${table} WHERE link_id = ?`));
     const copyNote = db.query("UPDATE links SET note = ? WHERE id = ? AND note = ''");
+    const moveReports = db.query(`UPDATE reports SET link_id = ?1 WHERE link_id = ?2
+      AND NOT EXISTS (SELECT 1 FROM reports r2 WHERE r2.reporter = reports.reporter AND r2.link_id = ?1)`);
     const deleteLink = db.query("DELETE FROM links WHERE id = ?");
     const moveInvites = db.query("UPDATE invites SET group_id = ? WHERE group_id = ?");
     const deleteGroup = db.query("DELETE FROM groups WHERE id = ?");
@@ -427,6 +429,7 @@ function migrateToV28(db: Database) {
         moveComments.run(dst.id, src.id);
         for (const merge of mergeActivity) merge.run(dst.id, src.id);
         if (src.note !== "" && src.added_by === dst.added_by) copyNote.run(src.note, dst.id);
+        moveReports.run(dst.id, src.id);
         deleteLink.run(src.id);
       }
       moveInvites.run(target, group.id);

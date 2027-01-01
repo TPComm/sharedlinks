@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { directChat, ensureDirectChat, openDatabase } from "../../src/db.ts";
+import { directChat, ensureDirectChat, openDatabase, VISIBLE_LINK } from "../../src/db.ts";
 import { tempDir } from "./helpers.ts";
 
 const ID = "7506136711311772958";
@@ -646,6 +646,27 @@ describe("v28: fold legacy two-person groups into direct chats", () => {
     db.run("UPDATE links SET added_by = 'b' WHERE id = ?", [src]);
     const after = upgraded(db);
     expect(after.query("SELECT id, added_by, note FROM links").all()).toEqual([{ id: dst, added_by: "a", note: "" }]);
+    after.close();
+  });
+
+  test("carries over reports for colliding links unless the reporter already reported the destination", () => {
+    const db = withUsers();
+    const old = group(db, "a", "b");
+    const direct = db.transaction(() => ensureDirectChat(db, "a", "b", 60)).immediate();
+    const src = link(db, old, "reported-source");
+    const dst = link(db, direct, "reported-source");
+    const srcBoth = link(db, old, "both-reported");
+    const dstBoth = link(db, direct, "both-reported");
+    db.exec(`INSERT INTO reports (id, reporter, link_id, reason, snapshot, created_at) VALUES
+      (1, 'b', ${src}, 'other', '{}', 52), (2, 'b', ${srcBoth}, 'other', '{}', 53),
+      (3, 'b', ${dstBoth}, 'other', '{}', 54)`);
+    const after = upgraded(db);
+    expect(after.query("SELECT id, link_id FROM reports ORDER BY id").all()).toEqual([
+      { id: 1, link_id: dst }, { id: 2, link_id: srcBoth }, { id: 3, link_id: dstBoth },
+    ]);
+    const visible = after.query(`SELECT id FROM links WHERE ${VISIBLE_LINK} ORDER BY id`);
+    expect(visible.all("b")).toEqual([]);
+    expect(visible.all("a")).toEqual([{ id: dst }, { id: dstBoth }]);
     after.close();
   });
 
