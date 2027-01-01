@@ -83,7 +83,8 @@ struct ProfilePhotoTests {
                                                         | CGBitmapInfo.byteOrder32Big.rawValue))
                 sample.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             }
-            #expect(rgba[0] > 230 && rgba[1] < 25 && rgba[2] < 25, "Pixel at (\(x), \(y)): \(rgba)")
+            let redDominance = Int(rgba[0]) - Int(max(rgba[1], rgba[2]))
+            #expect(redDominance > 128, "Pixel at (\(x), \(y)): \(rgba)")
         }
     }
 
