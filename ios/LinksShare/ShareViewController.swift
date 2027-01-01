@@ -52,7 +52,14 @@ final class ShareModel {
     private var practiceFinished = false
 
     var hasChats: Bool { snapshot?.groups.isEmpty == false }
-    var hasSent: Bool { sendStates.values.contains(.sent) }
+    var hasCompletedSend: Bool {
+        sendStates.values.contains { state in
+            switch state {
+            case .sent, .duplicate: true
+            case .sending, .failed: false
+            }
+        }
+    }
     var isSending: Bool { sendStates.values.contains(.sending) }
 
     func sendState(for chatID: Int?) -> ChatSendState? { sendStates[chatID] }

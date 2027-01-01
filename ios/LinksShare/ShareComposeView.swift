@@ -19,7 +19,7 @@ struct ShareComposeView: View {
                         Button("Done") {
                             if model.phase == .practiceSent {
                                 model.finishPractice()
-                            } else if model.hasSent {
+                            } else if model.hasCompletedSend {
                                 model.finish()
                             } else {
                                 model.cancel()
