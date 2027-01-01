@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openDatabase } from "../../src/db.ts";
+import { directChat, ensureDirectChat, openDatabase, VISIBLE_LINK } from "../../src/db.ts";
 import { tempDir } from "./helpers.ts";
 
 const ID = "7506136711311772958";
@@ -48,17 +48,17 @@ const addLink = (db: Database, url: string) =>
   Number(db.run("INSERT INTO links (group_id, url, platform, added_by, added_at) VALUES (1, ?, 'web', 'u', 1)", [url]).lastInsertRowid);
 
 describe("openDatabase", () => {
-  test("v29 adds an unknown build to existing sessions and preserves reported builds", () => {
+  test("v30 adds an unknown build to existing sessions and preserves reported builds", () => {
     const previous = openDatabase(tmp.dir);
     previous.exec(`
       INSERT INTO users (id, name, created_at) VALUES ('u', 'Tester', 1);
       INSERT INTO sessions (token_hash, user_id, created_at, last_used) VALUES ('hash', 'u', 1, 1);
       ALTER TABLE sessions DROP COLUMN last_build;
-      PRAGMA user_version = 28;
+      PRAGMA user_version = 29;
     `);
     previous.close();
     const db = openDatabase(tmp.dir);
-    expect(pragma(db, "user_version")).toBe(29);
+    expect(pragma(db, "user_version")).toBe(30);
     expect(db.query("SELECT last_build FROM sessions WHERE token_hash = 'hash'").get()).toEqual({ last_build: null });
     db.exec("UPDATE sessions SET last_build = 12");
     db.close();
@@ -76,11 +76,11 @@ describe("openDatabase", () => {
     db.close();
     const migrated = openDatabase(tmp.dir);
     expect(migrated.query("SELECT reacted_at FROM reactions").all()).toEqual([{ reacted_at: null }]);
-    expect(pragma(migrated, "user_version")).toBe(29);
+    expect(pragma(migrated, "user_version")).toBe(30);
     migrated.exec("PRAGMA user_version = 22");
     migrated.close();
     const reopened = openDatabase(tmp.dir);
-    expect(pragma(reopened, "user_version")).toBe(29);
+    expect(pragma(reopened, "user_version")).toBe(30);
     expect(reopened.query("SELECT reacted_at FROM reactions").all()).toEqual([{ reacted_at: null }]);
     reopened.close();
   });
@@ -92,7 +92,7 @@ describe("openDatabase", () => {
     const token = "a".repeat(32);
     db.run("UPDATE links SET share_token = ? WHERE id = ?", [token, existing]);
     const missing = addLink(db, "https://example.com/rollback");
-    expect(pragma(db, "user_version")).toBe(29);
+    expect(pragma(db, "user_version")).toBe(30);
     expect(db.query("SELECT share_token FROM links WHERE id = ?").get(missing)).toEqual({ share_token: null });
     db.close();
     const reopened = openDatabase(tmp.dir);
@@ -124,7 +124,7 @@ describe("openDatabase", () => {
     const db = openDatabase(dir);
     expect(existsSync(join(dir, "thumbs"))).toBe(true);
     expect(existsSync(join(dir, "links.db"))).toBe(true);
-    expect(pragma(db, "user_version")).toBe(29);
+    expect(pragma(db, "user_version")).toBe(30);
     expect(pragma(db, "foreign_keys")).toBe(1);
     expect(pragma(db, "journal_mode")).toBe("wal");
     expect(db.query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((r: any) => r.name))
@@ -140,7 +140,7 @@ describe("openDatabase", () => {
     db.run("INSERT INTO users (id, name, created_at) VALUES ('u', 'U', 1), ('friend', 'Friend', 1)");
     db.close();
     const upgraded = openDatabase(tmp.dir);
-    expect(pragma(upgraded, "user_version")).toBe(29);
+    expect(pragma(upgraded, "user_version")).toBe(30);
     upgraded.run("INSERT INTO favorites VALUES ('u', ?, 1), ('friend', ?, 2)", [id, id]);
     upgraded.run("DELETE FROM users WHERE id = 'friend'");
     expect(upgraded.query("SELECT person FROM favorites").all()).toEqual([{ person: "u" }]);
@@ -178,7 +178,7 @@ describe("openDatabase", () => {
     db.close();
     db = openDatabase(tmp.dir);
     expect(urls(db)).toEqual([[1, "https://youtube.com/watch?v=1&si=x"]]);
-    expect(pragma(db, "user_version")).toBe(29);
+    expect(pragma(db, "user_version")).toBe(30);
     db.close();
   });
 });
@@ -217,7 +217,7 @@ describe("migrations", () => {
       [2, "https://de.wikipedia.org/wiki/M%C3%BCnchen"],
       [3, POST],
     ]);
-    expect(pragma(db, "user_version")).toBe(29);
+    expect(pragma(db, "user_version")).toBe(30);
     db.close();
   });
 
@@ -248,7 +248,7 @@ describe("migrations", () => {
     expect(db.query("SELECT user_id FROM sessions").all()).toEqual([{ user_id: "user_A" }]);
     expect(pragma(db, "foreign_keys")).toBe(1);
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
-    expect(pragma(db, "user_version")).toBe(29);
+    expect(pragma(db, "user_version")).toBe(30);
 
     // The rebuilt table is still the one seen/reactions cascade from.
     db.run("DELETE FROM links WHERE id = 5");
@@ -299,7 +299,7 @@ describe("migrations", () => {
       [6, "ftp://example.com/x"],
       [7, "https://www.youtube.com/watch?v=1"],
     ]);
-    expect(pragma(db, "user_version")).toBe(29);
+    expect(pragma(db, "user_version")).toBe(30);
     expect(addLink(db, "https://example.com/new")).toBe(21); // sqlite_sequence kept: no rebuild
     db.close();
   });
@@ -321,7 +321,7 @@ describe("migrations", () => {
       [3, "https://youtu.be/abc?t=10"],
       [4, "https://blog.example.com/?s=pasta"],
     ]);
-    expect(pragma(db, "user_version")).toBe(29);
+    expect(pragma(db, "user_version")).toBe(30);
     db.close();
   });
 
@@ -339,7 +339,7 @@ describe("migrations", () => {
         { id: 1, title: "A", meta: "done", description: null, site_name: null, thumb_w: null, thumb_h: null, preview_v: 0, thumb_v: 0 },
         { id: 2, title: null, meta: "failed", description: null, site_name: null, thumb_w: null, thumb_h: null, preview_v: 0, thumb_v: 0 },
       ]);
-    expect(pragma(db, "user_version")).toBe(29);
+    expect(pragma(db, "user_version")).toBe(30);
     db.close();
     // Reopening runs nothing again.
     openDatabase(tmp.dir).close();
@@ -366,7 +366,7 @@ describe("migrations", () => {
         { id: 3, title: "About Instagram", author: "Instagram", thumb_type: "image/png", thumb_w: 10, thumb_h: 10, thumb_v: 1, preview_v: 1 },
       ]);
     expect([1, 2, 3].map((id) => existsSync(join(tmp.dir, "thumbs", String(id))))).toEqual([false, true, true]);
-    expect(pragma(db, "user_version")).toBe(29);
+    expect(pragma(db, "user_version")).toBe(30);
     db.close();
   });
 
@@ -393,7 +393,7 @@ describe("migrations", () => {
       v6();
       const db = openDatabase(tmp.dir);
       expect(members(db)).toEqual(["local_e", "user_a", "user_b", "user_c", "user_d"]);
-      expect(pragma(db, "user_version")).toBe(29);
+      expect(pragma(db, "user_version")).toBe(30);
       db.close();
     });
 
@@ -420,6 +420,7 @@ describe("migrations", () => {
 
 describe("v9: people who came in on a friend's invite move to a chat with that friend", () => {
   test("the default chat keeps people from before invites and admin invites; links stay where they were", () => {
+    setSystemTime(new Date(1_700_000_000_000));
     const db = openDatabase(tmp.dir);
     db.exec(`
       INSERT INTO users (id, email, name, created_at, member) VALUES
@@ -437,23 +438,26 @@ describe("v9: people who came in on a friend's invite move to a chat with that f
     `);
     db.close();
     const after = openDatabase(tmp.dir);
-    expect(pragma(after, "user_version")).toBe(29);
+    expect(pragma(after, "user_version")).toBe(30);
     const membersOf = (id: number) => (after.query("SELECT user_id FROM group_members WHERE group_id = ? ORDER BY user_id")
       .all(id) as { user_id: string }[]).map((m) => m.user_id);
     expect(membersOf(1)).toEqual(["admin_in", "alice", "old"]);
-    const chats = (after.query("SELECT id, name, created_by, created_at FROM groups WHERE is_default = 0 AND is_direct = 0 ORDER BY id")
+    const chats = (after.query("SELECT id, name, created_by, created_at FROM groups WHERE is_default = 0 AND is_direct = 1 ORDER BY id")
       .all() as { id: number; name: string; created_by: string; created_at: number }[]);
     expect(chats.map((c) => [c.name, c.created_by, c.created_at, membersOf(c.id)])).toEqual([
-      ["", "alice", 3, ["alice", "bob"]],
-      ["", "bob", 4, ["bob", "cara"]],
-      ["", "alice", 5, ["alice", "dan"]],
+      ["", "admin_in", 1_700_000_000, ["admin_in", "alice"]],
+      ["", "admin_in", 1_700_000_000, ["admin_in", "old"]],
+      ["", "alice", 1_700_000_000, ["alice", "bob"]],
+      ["", "alice", 1_700_000_000, ["alice", "dan"]],
+      ["", "alice", 1_700_000_000, ["alice", "old"]],
+      ["", "bob", 1_700_000_000, ["bob", "cara"]],
     ]);
     expect(after.query("SELECT added_by, group_id FROM links").all()).toEqual([{ added_by: "bob", group_id: 1 }]);
     expect((after.query("SELECT group_id FROM invites").all() as { group_id: null }[]).every((i) => i.group_id === null)).toBe(true);
     after.close();
     // Opening it again moves nobody.
     const again = openDatabase(tmp.dir);
-    expect((again.query("SELECT COUNT(*) AS n FROM groups WHERE is_direct = 0").get() as { n: number }).n).toBe(4);
+    expect((again.query("SELECT COUNT(*) AS n FROM groups WHERE is_direct = 0").get() as { n: number }).n).toBe(1);
     again.close();
   });
 });
@@ -479,7 +483,7 @@ describe("v22: daily catch-up", () => {
         }
         db.close();
         const upgraded = openDatabase(tmp.dir);
-        expect(pragma(upgraded, "user_version")).toBe(29);
+        expect(pragma(upgraded, "user_version")).toBe(30);
         expect(upgraded.query("SELECT catchup_minute, catchup_tz, catchup_sent_on FROM users WHERE id = 'a'").get())
           .toEqual({ catchup_minute: null, catchup_tz: null, catchup_sent_on: null });
         expect(upgraded.query("SELECT is_direct FROM groups WHERE id = 2").get()).toEqual({ is_direct: 1 });
@@ -501,7 +505,7 @@ describe("v22: daily catch-up", () => {
 });
 
 describe("v18: direct chats", () => {
-  test("backfills one chat per pair without changing existing chats, links or invites", () => {
+  test("backfills one chat per pair for v29 to fold the old groups into", () => {
     const db = openDatabase(tmp.dir);
     db.exec(`DROP TRIGGER direct_members_fixed;
       ALTER TABLE groups DROP COLUMN is_direct;
@@ -527,10 +531,10 @@ describe("v18: direct chats", () => {
     const upgrade = openDatabase(tmp.dir);
     const direct = pairs(upgrade);
     expect(direct).toEqual([{ id: 6, a: "a", b: "b" }, { id: 7, a: "a", b: "c" }, { id: 8, a: "b", b: "c" }]);
-    expect(upgrade.query("SELECT group_id FROM links").all()).toEqual([{ group_id: 2 }]);
+    expect(upgrade.query("SELECT group_id FROM links").all()).toEqual([{ group_id: 6 }]);
     expect(upgrade.query("SELECT id FROM groups WHERE is_direct = 0 ORDER BY id").all())
-      .toEqual([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }]);
-    expect(upgrade.query("SELECT group_id FROM invites").all()).toEqual([{ group_id: 5 }]);
+      .toEqual([{ id: 1 }]);
+    expect(upgrade.query("SELECT group_id FROM invites").all()).toEqual([{ group_id: 8 }]);
     upgrade.close();
 
     const reopened = openDatabase(tmp.dir);
@@ -541,6 +545,211 @@ describe("v18: direct chats", () => {
     reopened.run("DELETE FROM group_members WHERE group_id = 6 AND user_id = 'b'");
     expect(add).toThrow("Direct chats cannot add members");
     reopened.close();
+  });
+});
+
+describe("v29: fold legacy two-person groups into direct chats", () => {
+  function group(db: Database, ...members: string[]): number {
+    const id = Number(db.run("INSERT INTO groups (name, created_at) VALUES ('Old chat', 50)").lastInsertRowid);
+    for (const member of members) {
+      db.run("INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, 50)", [id, member]);
+    }
+    return id;
+  }
+
+  function link(db: Database, groupId: number, path: string, note = ""): number {
+    return Number(db.run(`INSERT INTO links (group_id, url, platform, added_by, added_at, note, share_token, thumb_type)
+      VALUES (?, ?, 'web', 'a', 51, ?, ?, 'image/jpeg')`,
+    [groupId, `https://example.com/${path}`, note, `${groupId}:${path}`]).lastInsertRowid);
+  }
+
+  function upgraded(db: Database): Database {
+    db.exec("PRAGMA user_version = 28");
+    db.close();
+    const after = openDatabase(tmp.dir);
+    expect(pragma(after, "user_version")).toBe(30);
+    expect(after.query("PRAGMA foreign_key_check").all()).toEqual([]);
+    return after;
+  }
+
+  function withUsers(): Database {
+    const db = openDatabase(tmp.dir);
+    db.exec(`INSERT INTO users (id, name, created_at, member) VALUES
+      ('a', 'A', 1, 1), ('b', 'B', 1, 1), ('c', 'C', 1, 1), ('d', 'D', 1, 1),
+      ('legacy:Old', 'Old', 1, 1), ('out', 'Out', 1, 0)`);
+    return db;
+  }
+
+  test("moves links intact, re-points invites and removes the folded group and its reusable invite", () => {
+    const db = withUsers();
+    const old = group(db, "a", "b");
+    const direct = db.transaction(() => ensureDirectChat(db, "a", "b", 60)).immediate();
+    const empty = group(db, "a", "b");
+    const id = link(db, old, "history", "Original note");
+    const thumbnail = join(tmp.dir, "thumbs", String(id));
+    writeFileSync(thumbnail, "thumbnail");
+    db.exec(`
+      INSERT INTO comments (id, link_id, person, body, created_at, edited_at) VALUES (1, ${id}, 'b', 'Hello', 52, 53);
+      INSERT INTO comment_photos VALUES (1, 'image/jpeg', X'4243');
+      INSERT INTO reactions (link_id, person, emoji, reacted_at) VALUES (${id}, 'b', '🔥', 54);
+      INSERT INTO seen VALUES (${id}, 'b', 55);
+      INSERT INTO favorites VALUES ('b', ${id}, 56);
+      INSERT INTO nudges VALUES (${id}, 'b', 57);
+      INSERT INTO reports (reporter, link_id, reason, snapshot, created_at) VALUES ('b', ${id}, 'other', '{}', 58);
+      INSERT INTO sender_catchups VALUES ('b', 'a', ${id});
+      INSERT INTO invites (token_hash, invited_by, created_at, expires_at, used_by, used_at, group_id)
+        VALUES ('used-invite', 'a', 59, 99, 'b', 60, ${old});
+      INSERT INTO chat_invite_links VALUES (${old}, 'reusable-invite', 'a', 59);
+    `);
+    const tables = ["comments", "comment_photos", "reactions", "seen", "favorites", "nudges", "reports", "sender_catchups"];
+    const original = tables.map((table) => db.query(`SELECT * FROM ${table}`).all());
+    const originalLink = db.query("SELECT * FROM links WHERE id = ?").get(id) as Record<string, unknown>;
+    const originalInvite = db.query("SELECT * FROM invites").get() as Record<string, unknown>;
+    const after = upgraded(db);
+    expect(after.query("SELECT * FROM links").all()).toEqual([{ ...originalLink, group_id: direct }]);
+    expect(tables.map((table) => after.query(`SELECT * FROM ${table}`).all())).toEqual(original);
+    expect(after.query("SELECT * FROM invites").all()).toEqual([{ ...originalInvite, group_id: direct }]);
+    expect(after.query("SELECT * FROM chat_invite_links").all()).toEqual([]);
+    expect(after.query("SELECT id FROM groups WHERE id IN (?, ?)").all(old, empty)).toEqual([]);
+    expect(after.query("SELECT * FROM group_members WHERE group_id IN (?, ?)").all(old, empty)).toEqual([]);
+    expect(directChat(after, "a", "b")).toBe(direct);
+    expect(existsSync(thumbnail)).toBe(true);
+    after.close();
+  });
+
+  test("combines URL collisions and keeps destination values where both rows have the same activity or a note", () => {
+    const db = withUsers();
+    const old = group(db, "a", "b");
+    const direct = db.transaction(() => ensureDirectChat(db, "a", "b", 60)).immediate();
+    const src = link(db, old, "same", "Source note");
+    const dst = link(db, direct, "same");
+    link(db, old, "has-note", "Discarded note");
+    const existing = link(db, direct, "has-note", "Destination note");
+    db.exec(`
+      INSERT INTO comments (id, link_id, person, body, created_at)
+        VALUES (1, ${src}, 'b', 'Source comment', 52), (2, ${dst}, 'a', 'Destination comment', 53);
+      INSERT INTO comment_photos VALUES (1, 'image/jpeg', X'1234');
+      INSERT INTO reactions (link_id, person, emoji, reacted_at)
+        VALUES (${src}, 'a', '😂', 52), (${src}, 'b', '🔥', 53), (${dst}, 'a', '❤️', 54);
+      INSERT INTO seen VALUES (${src}, 'a', 52), (${src}, 'b', 53), (${dst}, 'a', 54);
+      INSERT INTO favorites VALUES ('a', ${src}, 52), ('b', ${src}, 53), ('a', ${dst}, 54);
+      INSERT INTO nudges VALUES (${src}, 'a', 52), (${src}, 'b', 53), (${dst}, 'a', 54);
+    `);
+    const after = upgraded(db);
+    expect(after.query("SELECT id, group_id, note FROM links ORDER BY id").all()).toEqual([
+      { id: dst, group_id: direct, note: "Source note" }, { id: existing, group_id: direct, note: "Destination note" },
+    ]);
+    expect(after.query("SELECT id, link_id, body FROM comments ORDER BY id").all()).toEqual([
+      { id: 1, link_id: dst, body: "Source comment" }, { id: 2, link_id: dst, body: "Destination comment" },
+    ]);
+    expect(after.query("SELECT comment_id, hex(bytes) AS bytes FROM comment_photos").all())
+      .toEqual([{ comment_id: 1, bytes: "1234" }]);
+    expect(after.query("SELECT link_id, person, emoji, reacted_at FROM reactions ORDER BY person").all()).toEqual([
+      { link_id: dst, person: "a", emoji: "❤️", reacted_at: 54 },
+      { link_id: dst, person: "b", emoji: "🔥", reacted_at: 53 },
+    ]);
+    for (const [table, timestamp] of [["seen", "seen_at"], ["favorites", "created_at"], ["nudges", "nudged_at"]]) {
+      expect(after.query(`SELECT link_id, person, ${timestamp} AS at FROM ${table} ORDER BY person`).all())
+        .toEqual([{ link_id: dst, person: "a", at: 54 }, { link_id: dst, person: "b", at: 53 }]);
+    }
+    expect(after.query("SELECT id FROM groups WHERE id = ?").get(old)).toBeNull();
+    after.close();
+  });
+
+  test("does not copy a note from a different sender onto a colliding link", () => {
+    const db = withUsers();
+    const old = group(db, "a", "b");
+    const direct = db.transaction(() => ensureDirectChat(db, "a", "b", 60)).immediate();
+    const src = link(db, old, "same", "Source note");
+    const dst = link(db, direct, "same");
+    db.run("UPDATE links SET added_by = 'b' WHERE id = ?", [src]);
+    const after = upgraded(db);
+    expect(after.query("SELECT id, added_by, note FROM links").all()).toEqual([{ id: dst, added_by: "a", note: "" }]);
+    after.close();
+  });
+
+  test("carries over reports for colliding links unless the reporter already reported the destination", () => {
+    const db = withUsers();
+    const old = group(db, "a", "b");
+    const direct = db.transaction(() => ensureDirectChat(db, "a", "b", 60)).immediate();
+    const src = link(db, old, "reported-source");
+    const dst = link(db, direct, "reported-source");
+    const srcBoth = link(db, old, "both-reported");
+    const dstBoth = link(db, direct, "both-reported");
+    db.exec(`INSERT INTO reports (id, reporter, link_id, reason, snapshot, created_at) VALUES
+      (1, 'b', ${src}, 'other', '{}', 52), (2, 'b', ${srcBoth}, 'other', '{}', 53),
+      (3, 'b', ${dstBoth}, 'other', '{}', 54)`);
+    const after = upgraded(db);
+    expect(after.query("SELECT id, link_id FROM reports ORDER BY id").all()).toEqual([
+      { id: 1, link_id: dst }, { id: 2, link_id: srcBoth }, { id: 3, link_id: dstBoth },
+    ]);
+    const visible = after.query(`SELECT id FROM links WHERE ${VISIBLE_LINK} ORDER BY id`);
+    expect(visible.all("b")).toEqual([]);
+    expect(visible.all("a")).toEqual([{ id: dst }, { id: dstBoth }]);
+    after.close();
+  });
+
+  test("leaves the default group, larger groups, removed friends and ineligible members alone", () => {
+    const db = withUsers();
+    db.exec(`INSERT INTO group_members (group_id, user_id, joined_at) VALUES (1, 'a', 1), (1, 'b', 1);
+      INSERT INTO removed_friends VALUES ('a', 'c', 40)`);
+    const larger = group(db, "a", "b", "c");
+    const mixed = group(db, "a", "b", "out");
+    const removed = group(db, "c", "a");
+    const unclaimed = group(db, "a", "legacy:Old");
+    const nonmember = group(db, "a", "out");
+    const ids = [1, larger, mixed, removed, unclaimed, nonmember];
+    for (const id of ids) link(db, id, "untouched");
+    const after = upgraded(db);
+    expect(after.query("SELECT id, is_direct FROM groups ORDER BY id").all())
+      .toEqual(ids.map((id) => ({ id, is_direct: 0 })));
+    expect(after.query("SELECT group_id FROM links ORDER BY id").all()).toEqual(ids.map((group_id) => ({ group_id })));
+    expect(after.query("SELECT * FROM removed_friends").all()).toEqual([{ user_a: "a", user_b: "c", created_at: 40 }]);
+    after.close();
+  });
+
+  test("creates one direct chat dated to the first group and does not fold newly eligible groups at v29", () => {
+    const db = withUsers();
+    const newer = group(db, "b", "a");
+    const older = group(db, "a", "b");
+    db.run("UPDATE groups SET created_at = 40 WHERE id = ?", [older]);
+    const first = link(db, older, "first");
+    const second = link(db, newer, "second");
+    const after = upgraded(db);
+    const direct = directChat(after, "a", "b");
+    expect(direct).not.toBeNull();
+    expect(after.query("SELECT id, created_at FROM groups WHERE is_direct = 1").all())
+      .toEqual([{ id: direct, created_at: 40 }]);
+    expect(after.query("SELECT id FROM groups WHERE is_direct = 0").all()).toEqual([{ id: 1 }]);
+    expect(after.query("SELECT id, group_id FROM links ORDER BY id").all())
+      .toEqual([{ id: first, group_id: direct }, { id: second, group_id: direct }]);
+    const late = group(after, "a", "b");
+    link(after, late, "after-upgrade");
+    const state = (db: Database) => ["groups", "group_members", "links"].map((table) => db.query(`SELECT * FROM ${table}`).all());
+    const before = state(after);
+    after.close();
+    const reopened = openDatabase(tmp.dir);
+    expect(pragma(reopened, "user_version")).toBe(30);
+    expect(state(reopened)).toEqual(before);
+    reopened.close();
+  });
+
+  test("rolls back the whole migration and retains v28 if a merge fails", () => {
+    const db = withUsers();
+    const first = group(db, "a", "b");
+    const last = group(db, "a", "c");
+    const linkId = link(db, first, "rollback");
+    db.exec(`CREATE TRIGGER fail_fold BEFORE DELETE ON groups WHEN OLD.id = ${last}
+      BEGIN SELECT RAISE(ABORT, 'Cannot delete test group'); END;
+      PRAGMA user_version = 28`);
+    db.close();
+    expect(() => openDatabase(tmp.dir)).toThrow("Cannot delete test group");
+    const after = new Database(join(tmp.dir, "links.db"), { readonly: true });
+    expect(pragma(after, "user_version")).toBe(28);
+    expect(after.query("SELECT id, is_direct FROM groups ORDER BY id").all())
+      .toEqual([1, first, last].map((id) => ({ id, is_direct: 0 })));
+    expect(after.query("SELECT id, group_id FROM links").all()).toEqual([{ id: linkId, group_id: first }]);
+    after.close();
   });
 });
 
@@ -556,7 +765,7 @@ describe("v10: a legacy person names the account an admin let claim them", () =>
     `);
     db.close();
     const after = openDatabase(tmp.dir);
-    expect(pragma(after, "user_version")).toBe(29);
+    expect(pragma(after, "user_version")).toBe(30);
     expect(after.query("SELECT id, claimable_by FROM users ORDER BY id").all())
       .toEqual([{ id: "legacy:Sam", claimable_by: null }, { id: "u", claimable_by: null }]);
     after.run("UPDATE users SET claimable_by = 'u' WHERE id = 'legacy:Sam'");
@@ -578,7 +787,7 @@ describe("v11: notification settings for activity on the links you sent", () => 
     `);
     db.close();
     const after = openDatabase(tmp.dir);
-    expect(pragma(after, "user_version")).toBe(29);
+    expect(pragma(after, "user_version")).toBe(30);
     expect(after.query("SELECT push_watched, push_reactions FROM users").all()).toEqual([{ push_watched: 1, push_reactions: 1 }]);
   });
 });
@@ -591,7 +800,7 @@ describe("v14: comment threads", () => {
     const link = addLink(db, "https://a.com/commented");
     db.close();
     const after = openDatabase(tmp.dir);
-    expect(pragma(after, "user_version")).toBe(29);
+    expect(pragma(after, "user_version")).toBe(30);
     expect(after.query("SELECT id FROM links").all()).toEqual([{ id: link }]);
     const insert = () => after.run("INSERT INTO comments (link_id, person, body, created_at) VALUES (?, 'u', 'Hi', 1)", [link]);
     expect(() => after.run("INSERT INTO comments (link_id, person, body, created_at) VALUES (999, 'u', 'Hi', 1)")).toThrow();
@@ -622,7 +831,7 @@ describe("v13: whether each person's email is verified", () => {
     `);
     db.close();
     const after = openDatabase(tmp.dir);
-    expect(pragma(after, "user_version")).toBe(29);
+    expect(pragma(after, "user_version")).toBe(30);
     expect(after.query("SELECT id, email_verified FROM users ORDER BY id").all())
       .toEqual([{ id: "a", email_verified: 0 }, { id: "b", email_verified: 1 }, { id: "c", email_verified: 0 }]);
   });
