@@ -396,8 +396,8 @@ function migrateToV28(db: Database) {
       ORDER BY g.created_at, g.id
     `).all(`${LEGACY}%`) as { id: number; created_at: number; a: string; b: string }[];
     const removed = db.query("SELECT 1 FROM removed_friends WHERE user_a = ? AND user_b = ?");
-    const links = db.query("SELECT id, url, note FROM links WHERE group_id = ? ORDER BY id");
-    const duplicate = db.query("SELECT id FROM links WHERE group_id = ? AND url = ?");
+    const links = db.query("SELECT id, url, note, added_by FROM links WHERE group_id = ? ORDER BY id");
+    const duplicate = db.query("SELECT id, added_by FROM links WHERE group_id = ? AND url = ?");
     const moveLink = db.query("UPDATE links SET group_id = ? WHERE id = ?");
     const moveComments = db.query("UPDATE comments SET link_id = ? WHERE link_id = ?");
     const mergeActivity = [
@@ -418,15 +418,15 @@ function migrateToV28(db: Database) {
         if (removed.get(group.a, group.b)) continue;
         target = ensureDirectChat(db, group.a, group.b, group.created_at);
       }
-      for (const src of links.all(group.id) as Pick<LinkRow, "id" | "url" | "note">[]) {
-        const dst = duplicate.get(target, src.url) as { id: number } | null;
+      for (const src of links.all(group.id) as Pick<LinkRow, "id" | "url" | "note" | "added_by">[]) {
+        const dst = duplicate.get(target, src.url) as Pick<LinkRow, "id" | "added_by"> | null;
         if (!dst) {
           moveLink.run(target, src.id);
           continue;
         }
         moveComments.run(dst.id, src.id);
         for (const merge of mergeActivity) merge.run(dst.id, src.id);
-        if (src.note !== "") copyNote.run(src.note, dst.id);
+        if (src.note !== "" && src.added_by === dst.added_by) copyNote.run(src.note, dst.id);
         deleteLink.run(src.id);
       }
       moveInvites.run(target, group.id);

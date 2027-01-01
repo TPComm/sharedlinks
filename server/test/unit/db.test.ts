@@ -637,6 +637,18 @@ describe("v28: fold legacy two-person groups into direct chats", () => {
     after.close();
   });
 
+  test("does not copy a note from a different sender onto a colliding link", () => {
+    const db = withUsers();
+    const old = group(db, "a", "b");
+    const direct = db.transaction(() => ensureDirectChat(db, "a", "b", 60)).immediate();
+    const src = link(db, old, "same", "Source note");
+    const dst = link(db, direct, "same");
+    db.run("UPDATE links SET added_by = 'b' WHERE id = ?", [src]);
+    const after = upgraded(db);
+    expect(after.query("SELECT id, added_by, note FROM links").all()).toEqual([{ id: dst, added_by: "a", note: "" }]);
+    after.close();
+  });
+
   test("leaves the default group, larger groups, removed friends and ineligible members alone", () => {
     const db = withUsers();
     db.exec(`INSERT INTO group_members (group_id, user_id, joined_at) VALUES (1, 'a', 1), (1, 'b', 1);
