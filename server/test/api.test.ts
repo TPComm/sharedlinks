@@ -568,6 +568,34 @@ describe("auth", () => {
   });
 });
 
+test("the admin page clears a non-admin cookie without changing API authorization", async () => {
+  const { dir, cleanup } = tempDir();
+  const { app, server } = startServer({ ...baseConfig, dataDir: dir, adminEmails: ["admin@example.test"] });
+  try {
+    const token = app.accounts.mintSession("former-admin@example.test");
+    const headers = { Cookie: `links_admin_session=${token}` };
+    const page = await fetch(new URL("/admin", server.url), { headers });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(await page.text()).toContain('href="/admin/login"');
+    expect(page.headers.getSetCookie()).toEqual([
+      "links_admin_session=; Path=/admin; HttpOnly; SameSite=Lax; Secure; Max-Age=0",
+    ]);
+
+    for (const [method, path] of [["GET", "/admin/api/push/preview"], ["POST", "/admin/api/push"]] as const) {
+      const response = await fetch(new URL(path, server.url), { method, headers });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error: "This account doesn't have admin access." });
+    }
+  } finally {
+    app.push.close();
+    server.stop(true);
+    await app.idle();
+    app.db.close();
+    cleanup();
+  }
+});
+
 describe("browser landing page", () => {
   test("introduces Links without signing in or advertising an unconfigured download", async () => {
     const res = await call("/");

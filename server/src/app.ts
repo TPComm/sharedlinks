@@ -826,12 +826,12 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       + (maxAge === undefined ? "" : `; Max-Age=${maxAge}`);
   }
 
-  function adminUser(req: Request, api = false) {
-    const token = (api ? bearer(req) : null) ?? requestCookie(req, ADMIN_SESSION);
-    const me = accounts.sessionUser(token);
-    if (!me && api) throw new AuthError("Sign in to continue.", 401);
-    if (me && !accounts.isAdmin(me)) throw new AuthError("This account doesn't have admin access.", 403);
-    return me;
+  const clearAdminSession = () => adminCookie(ADMIN_SESSION, "", "/admin", 0);
+
+  function requireAdmin(req: Request) {
+    const me = accounts.sessionUser(bearer(req) ?? requestCookie(req, ADMIN_SESSION));
+    if (!me) throw new AuthError("Sign in to continue.", 401);
+    if (!accounts.isAdmin(me)) throw new AuthError("This account doesn't have admin access.", 403);
   }
 
   function checkAdminOrigin(req: Request) {
@@ -874,7 +874,15 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     // What's deployed: the nightly check compares `commit` with origin/main.
     "/version": Response.json({ commit: BUILD_COMMIT }),
 
-    "/admin": { GET: route((req) => adminPage(!!adminUser(req)), pub) },
+    "/admin": {
+      GET: route((req) => {
+        const me = accounts.sessionUser(requestCookie(req, ADMIN_SESSION));
+        const signedIn = !!me && accounts.isAdmin(me);
+        const response = adminPage(signedIn);
+        if (me && !signedIn) response.headers.append("Set-Cookie", clearAdminSession());
+        return response;
+      }, pub),
+    },
     "/admin/login": {
       GET: route(() => {
         const verifier = randomBytes(32).toString("base64url");
@@ -895,12 +903,12 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         checkAdminOrigin(req);
         const token = requestCookie(req, ADMIN_SESSION);
         if (token) accounts.endSession(token);
-        return redirect("/admin", [adminCookie(ADMIN_SESSION, "", "/admin", 0)]);
+        return redirect("/admin", [clearAdminSession()]);
       }, pub),
     },
     "/admin/api/push/preview": {
       GET: route((req) => {
-        adminUser(req, true);
+        requireAdmin(req);
         const value = new URL(req.url).searchParams.get("olderThanBuild");
         const build = olderThanBuild(value === null ? null : parseBuildNumber(value) ?? NaN);
         return json({ ...push.previewBroadcast(build), olderThanBuild: build });
@@ -908,7 +916,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     },
     "/admin/api/push": {
       POST: route(async (req) => {
-        adminUser(req, true);
+        requireAdmin(req);
         checkAdminOrigin(req);
         if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
           throw new BadRequest("Send the notification as JSON.");
