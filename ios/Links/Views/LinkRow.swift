@@ -316,6 +316,7 @@ struct CopyLinkButton: View {
     var body: some View {
         Button {
             UIPasteboard.general.url = link.url
+            model.noteCopiedFromApp()
             model.toast = "Copied"
         } label: {
             Label("Copy Link", systemImage: "doc.on.doc")

@@ -6,7 +6,7 @@ import SwiftUI
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
     case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
-    case appIcon, friendRequests, personSheet, notificationActions, groupIcons, profilePhotoCrop
+    case appIcon, friendRequests, personSheet, notificationActions, groupIcons, profilePhotoCrop, clipboardBanner
 
     var id: String { rawValue }
 
@@ -127,6 +127,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
             Page(symbol: "crop", title: "Crop and Zoom Your Photo",
                  body: "When you pick a profile photo, pinch to zoom and drag to frame it inside the circle.",
                  action: .profilePhoto)
+        case .clipboardBanner:
+            Page(symbol: "doc.on.clipboard", title: "Send Copied Links in One Tap",
+                 body: "Copy a link in another app and open Links to send it to your current chat with one tap. Turn it off any time in Profile → Settings → Copied link banner.",
+                 action: nil)
         }
     }
 }
