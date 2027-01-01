@@ -6,7 +6,7 @@ import SwiftUI
 enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
     case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
-    case appIcon, friendRequests, personSheet, removeGroupMember
+    case appIcon, friendRequests, personSheet, notificationActions, removeGroupMember
 
     var id: String { rawValue }
 
@@ -114,6 +114,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .personSheet:
             Page(symbol: "person.crop.circle", title: "Message, Block or Report Someone",
                  body: "Tap a name in comments, reactions, Seen By or People, or press and hold an Activity row. From there you can open your 1-on-1 chat, block or report someone. They aren't told when you block or report them.",
+                 action: nil)
+        case .notificationActions:
+            Page(symbol: "bell", title: "Reply From Notifications",
+                 body: "Press and hold a comment notification to reply. On a nudge, choose Mark as Seen or Comment without opening Links.",
                  action: nil)
         case .removeGroupMember:
             Page(symbol: "person.badge.minus", title: "Remove a Group Member",
