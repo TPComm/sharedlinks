@@ -230,6 +230,7 @@ export function openDatabase(dataDir: string, legacyAllowedEmails: string[] = []
   migrateToV25(db);
   migrateToV26(db);
   migrateToV27(db);
+  migrateToV28(db);
   db.transaction(() => {
     const update = db.query("UPDATE links SET share_token = ? WHERE id = ? AND share_token IS NULL");
     for (const row of db.query("SELECT id FROM links WHERE share_token IS NULL").all() as { id: number }[]) {
@@ -374,6 +375,65 @@ function migrateToV27(db: Database) {
       PRAGMA user_version = 27;
     `);
   })();
+}
+
+function migrateToV28(db: Database) {
+  db.transaction(() => {
+    const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
+    if (user_version >= 28) return;
+    const groups = db.query(`
+      SELECT g.id, g.created_at, a.id AS a, b.id AS b
+      FROM groups g
+      JOIN (
+        SELECT group_id, MIN(user_id) AS a, MAX(user_id) AS b
+        FROM group_members
+        GROUP BY group_id HAVING COUNT(*) = 2
+      ) pair ON pair.group_id = g.id
+      JOIN users a ON a.id = pair.a
+      JOIN users b ON b.id = pair.b
+      WHERE g.is_direct = 0 AND g.is_default = 0
+        AND a.member = 1 AND b.member = 1 AND a.id NOT LIKE ?1 AND b.id NOT LIKE ?1
+      ORDER BY g.created_at, g.id
+    `).all(`${LEGACY}%`) as { id: number; created_at: number; a: string; b: string }[];
+    const removed = db.query("SELECT 1 FROM removed_friends WHERE user_a = ? AND user_b = ?");
+    const links = db.query("SELECT id, url, note FROM links WHERE group_id = ? ORDER BY id");
+    const duplicate = db.query("SELECT id FROM links WHERE group_id = ? AND url = ?");
+    const moveLink = db.query("UPDATE links SET group_id = ? WHERE id = ?");
+    const moveComments = db.query("UPDATE comments SET link_id = ? WHERE link_id = ?");
+    const mergeActivity = [
+      ["seen", "person, seen_at"],
+      ["reactions", "person, emoji, reacted_at"],
+      ["favorites", "person, created_at"],
+      ["nudges", "person, nudged_at"],
+    ].map(([table, columns]) => db.query(`INSERT OR IGNORE INTO ${table} (link_id, ${columns})
+      SELECT ?, ${columns} FROM ${table} WHERE link_id = ?`));
+    const copyNote = db.query("UPDATE links SET note = ? WHERE id = ? AND note = ''");
+    const deleteLink = db.query("DELETE FROM links WHERE id = ?");
+    const moveInvites = db.query("UPDATE invites SET group_id = ? WHERE group_id = ?");
+    const deleteGroup = db.query("DELETE FROM groups WHERE id = ?");
+
+    for (const group of groups) {
+      let target = directChat(db, group.a, group.b);
+      if (target === null) {
+        if (removed.get(group.a, group.b)) continue;
+        target = ensureDirectChat(db, group.a, group.b, group.created_at);
+      }
+      for (const src of links.all(group.id) as Pick<LinkRow, "id" | "url" | "note">[]) {
+        const dst = duplicate.get(target, src.url) as { id: number } | null;
+        if (!dst) {
+          moveLink.run(target, src.id);
+          continue;
+        }
+        moveComments.run(dst.id, src.id);
+        for (const merge of mergeActivity) merge.run(dst.id, src.id);
+        if (src.note !== "") copyNote.run(src.note, dst.id);
+        deleteLink.run(src.id);
+      }
+      moveInvites.run(target, group.id);
+      deleteGroup.run(group.id);
+    }
+    db.run("PRAGMA user_version = 28");
+  }).immediate();
 }
 
 function migrateToV17(db: Database) {
