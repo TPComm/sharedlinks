@@ -72,13 +72,19 @@ struct ProfilePhotoTests {
 
         let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
         let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        let sample = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
-        sample.interpolationQuality = .high
-        sample.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        let rgb = try #require(sample.data?.assumingMemoryBound(to: UInt8.self))
-        #expect(rgb[0] > 230 && rgb[1] < 25 && rgb[2] < 25)
+        for (x, y) in [(128, 128), (384, 128), (128, 384), (384, 384)] {
+            let pixel = try #require(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+            var rgba = [UInt8](repeating: 0, count: 4)
+            try rgba.withUnsafeMutableBytes { bytes in
+                let sample = try #require(CGContext(data: bytes.baseAddress, width: 1, height: 1,
+                                                    bitsPerComponent: 8, bytesPerRow: 4,
+                                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                                                        | CGBitmapInfo.byteOrder32Big.rawValue))
+                sample.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            #expect(rgba[0] > 230 && rgba[1] < 25 && rgba[2] < 25, "Pixel at (\(x), \(y)): \(rgba)")
+        }
     }
 
     @Test func zoomingIntoASmallPhotoDoesNotEnlargeTheCroppedPixels() throws {
