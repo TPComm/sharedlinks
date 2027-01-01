@@ -158,6 +158,7 @@ private struct LinkList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.calendar) private var calendar
     @State private var inviting = false
+    @State private var sentWithComments = false
     let filter: InboxFilter
     let query: String
     let tab: InboxTab
@@ -167,6 +168,7 @@ private struct LinkList: View {
     @Binding var queueSource: QueuePresentation.Source?
 
     private var chat: Int? { tab == .favorites ? nil : model.chat }
+    private var showsSentFilter: Bool { filter == .sent && query.isEmpty }
 
     var body: some View {
         if filter == .watched && query.isEmpty {
@@ -185,9 +187,10 @@ private struct LinkList: View {
 
     private func list(on date: Date) -> some View {
         let filters = search?.wrappedValue
-        let links = queue?.links ?? model.inbox.links(for: filter, in: chat, matching: query,
-                                                      senderID: filters?.senderID,
-                                                      sharedDuring: filters?.date.range(at: date, calendar: calendar))
+        let unfilteredLinks = queue?.links ?? model.inbox.links(for: filter, in: chat, matching: query,
+                                                                senderID: filters?.senderID,
+                                                                sharedDuring: filters?.date.range(at: date, calendar: calendar))
+        let links = showsSentFilter && sentWithComments ? unfilteredLinks.filter { $0.commentCount > 0 } : unfilteredLinks
         let copiedLinkTarget = tab == .toWatch && query.isEmpty && model.clipboardBanner.isShowing
             ? model.clipboardTargetChat : nil
         let changes = search == nil ? chat.map { model.inbox.iconChanges(in: $0) } ?? [] : []
@@ -229,6 +232,9 @@ private struct LinkList: View {
                         .listRowInsets(EdgeInsets())
                 } else if let queue, !queue.sources.isEmpty || queueSource != nil {
                     queueControls(sources: queue.sources)
+                        .listRowInsets(EdgeInsets())
+                } else if showsSentFilter {
+                    sentControls
                         .listRowInsets(EdgeInsets())
                 }
             }
@@ -338,6 +344,40 @@ private struct LinkList: View {
         .accessibilityAddTraits(queueSource == source ? .isSelected : [])
     }
 
+    private var sentControls: some View {
+        HStack {
+            Spacer()
+            Menu {
+                sentFilterButton("All", withComments: false, id: "sent.filter.all")
+                sentFilterButton("With Comments", withComments: true, id: "sent.filter.withComments")
+            } label: {
+                Label(sentWithComments ? "With Comments" : "All",
+                      systemImage: sentWithComments ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    .font(.subheadline)
+            }
+            .accessibilityLabel("Filter Sent")
+            .accessibilityValue(sentWithComments ? "With Comments" : "All")
+            .accessibilityIdentifier("sent.filter")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar, ignoresSafeAreaEdges: [])
+    }
+
+    private func sentFilterButton(_ title: String, withComments: Bool, id: String) -> some View {
+        Button {
+            sentWithComments = withComments
+        } label: {
+            if sentWithComments == withComments {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+        .accessibilityAddTraits(sentWithComments == withComments ? .isSelected : [])
+        .accessibilityIdentifier(id)
+    }
+
     @ViewBuilder private var emptyState: some View {
         if let search, search.wrappedValue.isActive {
             ContentUnavailableView {
@@ -357,6 +397,15 @@ private struct LinkList: View {
                 Text("Choose another source or show the whole queue.")
             } actions: {
                 Button("Show All Sources") { self.queueSource = nil }
+                    .buttonStyle(.borderedProminent)
+            }
+        } else if showsSentFilter && sentWithComments {
+            ContentUnavailableView {
+                Label("No Sent Links With Comments", systemImage: "bubble.left")
+            } description: {
+                Text("Sent links will appear here once they have comments.")
+            } actions: {
+                Button("Show All Sent Links") { sentWithComments = false }
                     .buttonStyle(.borderedProminent)
             }
         } else if filter == .favorites {

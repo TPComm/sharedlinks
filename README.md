@@ -73,6 +73,8 @@ edit or delete your own comments, or report someone else's. Commenting marks the
 highlights new replies; read positions stay on this device, separate for each account. The
 sender's original note stays separate from the conversation. Tap the photo button beside the
 comment field to attach a photo, with or without a caption. Only people in the chat can see it.
+In **Sent**, see the latest comment under each link, or choose **With Comments** from the filter
+to show only links with replies. Tap the bell in the header to open **Activity** from Sent.
 
 Star a link on its page or in its row's long-press menu. **Favorites** shows your starred links,
 newest stars first, and Search can narrow to them. Stars are private and never send notifications.
