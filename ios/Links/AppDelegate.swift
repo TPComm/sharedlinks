@@ -18,23 +18,32 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        UNUserNotificationCenter.current().setNotificationCategories([Self.newLinkCategory])
+        UNUserNotificationCenter.current().setNotificationCategories(Self.notificationCategories)
         // Signing in registers too (AppModel.signIn).
         if SessionStore.token != nil, !AppModel.isUITesting { application.registerForRemoteNotifications() }
         return true
     }
 
-    /// The actions on a new-link push (#27), done from the notification without opening the app.
-    static let newLinkCategory = UNNotificationCategory(
-        identifier: LinkNotification.category,
-        actions: [
+    private static let notificationCategories: Set<UNNotificationCategory> = {
+        let linkActions: [UNNotificationAction] = [
             UNNotificationAction(identifier: LinkNotification.markSeenAction, title: "Mark as Seen",
                                  icon: UNNotificationActionIcon(systemImageName: "checkmark.circle")),
             UNTextInputNotificationAction(identifier: LinkNotification.commentAction, title: "Comment",
                                           icon: UNNotificationActionIcon(systemImageName: "bubble"),
                                           textInputButtonTitle: "Send", textInputPlaceholder: "Add a comment"),
-        ],
-        intentIdentifiers: [])
+        ]
+        return [
+            UNNotificationCategory(identifier: LinkNotification.category, actions: linkActions, intentIdentifiers: []),
+            UNNotificationCategory(identifier: LinkNotification.nudgeCategory, actions: linkActions, intentIdentifiers: []),
+            UNNotificationCategory(identifier: LinkNotification.commentCategory, actions: [
+                UNTextInputNotificationAction(identifier: LinkNotification.replyAction, title: "Reply",
+                                              icon: UNNotificationActionIcon(systemImageName: "arrowshape.turn.up.left"),
+                                              textInputButtonTitle: "Send", textInputPlaceholder: "Write a reply"),
+            ], intentIdentifiers: []),
+        ]
+    }()
+
+    private static let unsentCommentPrefix = "unsent-comment-"
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         self.deviceToken = deviceToken.map { String(format: "%02x", $0) }.joined()
@@ -52,9 +61,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        let identifier = notification.request.identifier
         nonisolated(unsafe) let completionHandler = completionHandler
         DispatchQueue.main.async {
-            MainActor.assumeIsolated { self.refreshes += 1 }
+            MainActor.assumeIsolated {
+                if !identifier.hasPrefix(Self.unsentCommentPrefix) { self.refreshes += 1 }
+            }
             completionHandler([.banner, .list, .sound])
         }
     }
@@ -81,8 +93,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     return completionHandler()
                 }
                 Task {
-                    await Self.perform(action, on: id, comment: comment)
-                    self.refreshes += 1
+                    if await Self.perform(action, on: id, comment: comment) { self.refreshes += 1 }
                     completionHandler()
                 }
             }
@@ -91,7 +102,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     /// A notification action, straight to the server: iOS may have woken the app in the
     /// background just for this, before RootView or AppModel are around.
-    static func perform(_ action: String, on linkID: Int, comment: String?) async {
+    static func perform(_ action: String, on linkID: Int, comment: String?) async -> Bool {
         let client = APIClient()
         do {
             switch action {
@@ -102,33 +113,36 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     if let i = state.links.firstIndex(where: { $0.id == link.id }) { state.links[i] = link }
                 }
                 WidgetCenter.shared.reloadAllTimelines()
-            case LinkNotification.commentAction:
+            case LinkNotification.commentAction, LinkNotification.replyAction:
                 let body = comment?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                guard !body.isEmpty else { break }
+                guard !body.isEmpty else { return false }
                 do {
                     try await NotificationComment.send(body, on: linkID, client: client) {
                         WidgetCenter.shared.reloadAllTimelines()
                     }
                 } catch {
-                    await unsentComment(body, on: linkID)
+                    await unsentComment(body, on: linkID, signedOut: (error as? APIError) == .signedOut)
                     throw error
                 }
-            default: break
+            default: return false
             }
+            return true
         } catch {
             print("Couldn't \(action) link \(linkID): \(error.localizedDescription)")
+            return false
         }
     }
 
     /// A reply typed into a notification that didn't reach the server (offline, signed out,
     /// rejected): put it back in front of the person, text and all; tapping opens the link's page.
-    static func unsentComment(_ body: String, on linkID: Int) async {
+    static func unsentComment(_ body: String, on linkID: Int, signedOut: Bool) async {
         let content = UNMutableNotificationContent()
         content.title = "Your comment didn't send"
+        if signedOut { content.subtitle = "Open Links and sign in to try again." }
         content.body = body
         content.userInfo = ["link_id": linkID]
         content.sound = .default
-        let request = UNNotificationRequest(identifier: "unsent-comment-\(UUID().uuidString)", content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: "\(unsentCommentPrefix)\(UUID().uuidString)", content: content, trigger: nil)
         try? await UNUserNotificationCenter.current().add(request)
     }
 }

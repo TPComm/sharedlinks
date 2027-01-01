@@ -2,6 +2,7 @@ export const changelog: { date: string; changes: { title: string; detail: string
   {
     date: "2026-12-31",
     changes: [
+      { title: "Reply from notifications", detail: "Press and hold a comment notification to reply. On a nudge, choose Mark as Seen or Comment without opening Links." },
       { title: "Emoji icons for group chats", detail: "Anyone in a group can set, change or remove its emoji in Chat Info. The chat shows who changed it." },
     ],
   },
