@@ -1105,6 +1105,10 @@ final class AppModel {
         try await chatChange { try await self.client.renameGroup(group.id, to: name) }
     }
 
+    func setChatIcon(_ group: LinkGroup, to icon: String?) async throws {
+        try await chatChange { try await self.client.setGroupIcon(group.id, to: icon) }
+    }
+
     func setChatMuted(_ group: LinkGroup, muted: Bool, until: Date? = nil) async throws {
         let session = sessionID
         let client = client
