@@ -7,6 +7,7 @@ enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
     case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
     case appIcon, friendRequests, personSheet, notificationActions, groupIcons, profilePhotoCrop, clipboardBanner, removeGroupMember
+    case instantShareSheet
 
     var id: String { rawValue }
 
@@ -134,6 +135,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .removeGroupMember:
             Page(symbol: "person.badge.minus", title: "Remove a Group Member",
                  body: "If you created a group chat, open Chat Info → People and tap Remove next to a member. Their past links and comments stay in the chat. Any active invite link is reset.",
+                 action: nil)
+        case .instantShareSheet:
+            Page(symbol: "paperplane", title: "Instant Send From the Share Sheet",
+                 body: "Open Links from the iPhone share sheet, add a note if you like, then tap Send next to each chat that should get the link. Recent destinations are at the top, and you can search by chat or member name. Tap Done when you’re finished.",
                  action: nil)
         }
     }

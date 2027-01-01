@@ -1,44 +1,47 @@
 import LinksKit
 import SwiftUI
+import UIKit
 
 struct ShareComposeView: View {
     @Bindable var model: ShareModel
-    @FocusState private var noteFocused: Bool
+    @State private var query = ""
+    @FocusState private var field: Field?
+
+    private enum Field { case note, search }
 
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("Links")
+                .navigationTitle("Send to")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        if case .duplicate = model.phase {
-                            Button("Done") { model.finish() }
-                        } else {
-                            Button("Cancel", role: .cancel) { model.cancel() }
+                        Button("Done") {
+                            if model.phase == .practiceSent {
+                                model.finishPractice()
+                            } else if model.hasSent {
+                                model.finish()
+                            } else {
+                                model.cancel()
+                            }
                         }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Send") {
-                            noteFocused = false
-                            Task { await model.send() }
-                        }
-                        .disabled(model.phase != .ready && model.phase != .practice && !isFailed || model.needsChat)
-                        .accessibilityIdentifier("share.send")
+                        .disabled(model.isSending)
+                        .accessibilityIdentifier("share.done")
                     }
                 }
         }
-        .tint(Color.linksAccent) // extensions don't get the app's AccentColor asset
-        .overlay { resultOverlay }
-        .sensoryFeedback(.success, trigger: model.phase) { _, new in new == .sent || new == .practiceSent }
+        .tint(Color.linksAccent)
+        .overlay {
+            if model.phase == .practiceSent {
+                ResultBadge(symbol: "checkmark.circle.fill", title: "That's It",
+                            subtitle: "A real link and its note would be in your friends' Queue tab now.")
+                    .onTapGesture { model.finishPractice() }
+            }
+        }
+        .sensoryFeedback(.success, trigger: model.phase) { _, new in new == .practiceSent }
     }
 
     private var isPractice: Bool { model.phase == .practice || model.phase == .practiceSent }
-
-    private var isFailed: Bool {
-        if case .failed = model.phase { return true }
-        return false
-    }
 
     @ViewBuilder private var content: some View {
         switch model.phase {
@@ -52,101 +55,233 @@ struct ShareComposeView: View {
         case .noLink:
             ContentUnavailableView("No Link Found", systemImage: "link",
                                    description: Text("There's no web link in what you shared."))
-        default:
-            Form {
-                if isPractice {
-                    // The tour's practice link gets the real compose screen, so the first send
-                    // someone sees here is how every send looks: preview, note, Send.
-                    Section {
-                        Label {
-                            Text("You found Links. This is how you send any link: add a note if you like, then tap **Send**. It's a practice link, so nothing goes to anyone.")
-                        } icon: {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.linksAccent)
-                        }
-                        .font(.subheadline)
-                        .accessibilityIdentifier("share.practiceIntro")
-                    }
-                }
-                Section {
-                    HStack(alignment: .top, spacing: 12) {
-                        if isPractice {
-                            BrandMarkIcon(size: 60)
-                                .frame(width: 60, height: 80)
-                        } else {
-                            ThumbnailImage(platform: model.platform, image: model.image)
-                                .frame(width: 60, height: 80)
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(isPractice ? "Practice Link" : model.title ?? model.platform.noun)
-                                .font(.headline)
-                                .lineLimit(3)
-                            Text(isPractice ? "Practice only" : model.url?.host() ?? "")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                // The practice send goes nowhere, so it has no chat to pick.
-                if !isPractice, let snapshot = model.snapshot, !snapshot.groups.isEmpty {
-                    Section {
-                        Picker("Chat", selection: $model.groupID) {
-                            if model.groupID == nil { Text("Choose a Chat").tag(Int?.none) }
-                            ForEach(snapshot.groups) { group in
-                                Text(snapshot.destinationTitle(of: group)).tag(Int?.some(group.id))
-                            }
-                        }
-                        .accessibilityIdentifier("share.chat")
-                    }
-                }
-                Section {
-                    TextField("Add a note (optional)", text: $model.note, axis: .vertical)
+        case .ready, .practice, .practiceSent:
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if isPractice { practiceIntro }
+                    preview
+                    TextField("Write a note...", text: $model.note, axis: .vertical)
                         .lineLimit(1...5)
-                        .focused($noteFocused)
+                        .padding(.vertical, 6)
+                        .focused($field, equals: .note)
                         .accessibilityIdentifier("share.note")
-                } footer: {
-                    if !model.recipients.isEmpty {
-                        let names = LinkFormat.names(model.recipients)
-                        Text(isPractice ? "A real link goes to \(names)." : "Goes to \(names).")
+                    if !isPractice, let snapshot = model.snapshot, model.hasChats {
+                        search
+                        chatList(in: snapshot)
+                    } else {
+                        sendControl(to: nil)
+                        sendDetail(for: nil)
                     }
                 }
-                if case .failed(let message) = model.phase {
-                    Section {
-                        Label(message, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
-                    }
-                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
-            .disabled(model.phase == .sending || model.phase == .practiceSent || isDuplicate)
+            .scrollDismissesKeyboard(.interactively)
+            .disabled(model.phase == .practiceSent)
         }
     }
 
-    @ViewBuilder private var resultOverlay: some View {
-        switch model.phase {
-        case .sending:
-            ProgressView().controlSize(.large)
-        case .sent:
-            ResultBadge(symbol: "checkmark.circle.fill", title: "Sent", subtitle: nil)
-        case .practiceSent:
-            ResultBadge(symbol: "checkmark.circle.fill", title: "That's It",
-                        subtitle: "A real link and its note would be in your friends' Queue tab now.")
-                .onTapGesture { model.finishPractice() }
-        case .duplicate(_, let message):
-            Button(action: model.queueDuplicate) {
-                ResultBadge(symbol: "checkmark.circle", title: "Already in Links",
-                            subtitle: "\(message) Tap, then switch to Links to view it.")
-                    .foregroundStyle(.primary)
+    private var practiceIntro: some View {
+        Label {
+            Text("You found Links. This is how you send any link: add a note if you like, then tap **Send**. It's a practice link, so nothing goes to anyone.")
+        } icon: {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.linksAccent)
+        }
+        .font(.subheadline)
+        .accessibilityIdentifier("share.practiceIntro")
+    }
+
+    private var preview: some View {
+        HStack(spacing: 12) {
+            Group {
+                if isPractice {
+                    BrandMarkIcon(size: 48)
+                } else {
+                    ThumbnailImage(platform: model.platform, image: model.image)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("share.openExistingLink")
+            .frame(width: 76, height: 56)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(isPractice ? "Practice Link" : model.title ?? model.platform.noun)
+                    .font(.headline)
+                    .lineLimit(2)
+                Text(isPractice ? "Practice only" : model.url?.host() ?? "")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(8)
+        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 14))
+    }
+
+    private var search: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search", text: $query)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                .onSubmit { field = nil }
+                .focused($field, equals: .search)
+                .accessibilityIdentifier("share.search")
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear Search")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
+    }
+
+    @ViewBuilder private func chatList(in snapshot: InboxState) -> some View {
+        let chats = model.chats(matching: query)
+        if chats.isEmpty {
+            ContentUnavailableView.search(text: query)
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(chats) { chat in
+                    HStack(spacing: 12) {
+                        ShareChatAvatar(chat: chat, inbox: snapshot)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(snapshot.destinationTitle(of: chat))
+                                .font(.headline)
+                                .accessibilityIdentifier("share.chat.\(chat.id)")
+                            if let subtitle = snapshot.shareSheetSubtitle(for: chat) {
+                                Text(subtitle)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            sendDetail(for: chat.id)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        sendControl(to: chat.id, title: snapshot.destinationTitle(of: chat))
+                    }
+                    .padding(.vertical, 6)
+                    if chat.id != chats.last?.id {
+                        Divider().padding(.leading, 54)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func sendDetail(for chatID: Int?) -> some View {
+        switch model.sendState(for: chatID) {
+        case .failed(let message)?:
+            Text(message).font(.footnote).foregroundStyle(.red)
+                .accessibilityIdentifier(chatID.map { "share.error.\($0)" } ?? "share.error")
+        case .duplicate(_, let message)?:
+            Text(message).font(.footnote).foregroundStyle(.secondary)
         default:
             EmptyView()
         }
     }
 
-    private var isDuplicate: Bool {
-        if case .duplicate = model.phase { return true }
-        return false
+    @ViewBuilder private func sendControl(to chatID: Int?, title: String? = nil) -> some View {
+        let state = model.sendState(for: chatID)
+        let id = chatID.map { "share.send.\($0)" } ?? "share.send"
+        switch state {
+        case .sending?:
+            pill(active: false) {
+                ProgressView().controlSize(.small)
+            }
+            .accessibilityLabel("Sending")
+        case .sent?:
+            pill(active: false) {
+                Label("Sent", systemImage: "checkmark").labelStyle(.titleAndIcon)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(chatID.map { "share.sent.\($0)" } ?? "share.sent")
+        case .duplicate?:
+            Button {
+                model.queueDuplicate(in: chatID)
+            } label: {
+                pill(active: false) { Text("Already sent") }
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the existing link in Links")
+            .accessibilityIdentifier(chatID.map { "share.openExistingLink.\($0)" } ?? "share.openExistingLink")
+            .disabled(model.isSending)
+        case .failed?, nil:
+            let label = state == nil ? "Send" : "Retry"
+            Button {
+                field = nil
+                Task { await model.send(to: chatID) }
+            } label: {
+                pill(active: true) { Text(label) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title.map { "\(label) to \($0)" } ?? label)
+            .accessibilityIdentifier(id)
+        }
+    }
+
+    private func pill<Content: View>(active: Bool, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(active ? Color.white : Color.secondary)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 14)
+            .frame(minWidth: 74, minHeight: 34)
+            .background(active ? Color.linksAccent : Color(uiColor: .secondarySystemBackground), in: .capsule)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+    }
+}
+
+private struct ShareChatAvatar: View {
+    let chat: LinkGroup
+    let inbox: InboxState
+    private let size: CGFloat = 42
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            if !chat.isDirect, let icon = chat.icon, !icon.isEmpty {
+                Circle().fill(Color(uiColor: .secondarySystemBackground))
+                Text(icon)
+                    .font(.system(size: 22))
+                    .frame(width: size, height: size)
+            } else if chat.isDirect, let peer = inbox.directPeer(of: chat) {
+                badge(peer.initials, colorKey: peer.name, size: size)
+            } else {
+                let members = inbox.otherMembers(of: chat)
+                if members.count >= 2 {
+                    badge(members[1].initials, colorKey: members[1].name, size: 27)
+                    badge(members[0].initials, colorKey: members[0].name, size: 27)
+                        .overlay { Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1.5) }
+                        .frame(width: size, height: size, alignment: .bottomLeading)
+                } else if let member = members.first {
+                    badge(member.initials, colorKey: member.name, size: size)
+                } else {
+                    Circle().fill(Color(uiColor: .secondarySystemBackground))
+                        .overlay { Image(systemName: chat.isDirect ? "person.fill" : "person.2.fill").foregroundStyle(.secondary) }
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private func badge(_ initials: String, colorKey: String, size: CGFloat) -> some View {
+        Circle().fill(Color(hex: AvatarPalette.hex[AvatarPalette.index(for: colorKey)]).gradient)
+            .overlay {
+                Text(initials)
+                    .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: size, height: size)
     }
 }
 

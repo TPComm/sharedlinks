@@ -28,9 +28,13 @@ final class ShareViewController: UIViewController {
 @MainActor @Observable
 final class ShareModel {
     enum Phase: Equatable {
-        case loading, ready, noLink, signedOut(draftSaved: Bool), sending, sent, duplicate(Int, String), failed(String)
+        case loading, ready, noLink, signedOut(draftSaved: Bool)
         /// Opened with the tour's practice link: compose as usual, but Send sends nothing.
         case practice, practiceSent
+    }
+
+    enum ChatSendState: Equatable {
+        case sending, sent, duplicate(Int, String), failed(String)
     }
 
     private weak var context: NSExtensionContext?
@@ -41,23 +45,21 @@ final class ShareModel {
     var note = ""
     /// The inbox as the app last saw it, for the chats to pick from and who's in them.
     private(set) var snapshot: InboxState?
-    /// The chat the link goes to; `nil` (no chats cached yet) lets the server pick the default one.
-    var groupID: Int?
-    private var suggestedRecipients: [String] = []
-
-    /// Who the link goes to: the picked chat's members.
-    var recipients: [String] {
-        guard let snapshot else { return suggestedRecipients }
-        if needsChat { return [] }
-        return snapshot.recipients(in: snapshot.group(groupID)).map(\.name)
-    }
-
-    var groups: [LinkGroup] { snapshot?.groups ?? [] }
+    private var suggestedChatID: Int?
+    private var recentChatIDs: [Int] = []
+    private var sendStates: [Int?: ChatSendState] = [:]
+    private var savedDrafts: [Int?: ShareDraft] = [:]
     private var practiceFinished = false
-    private var savedDraft: ShareDraft?
 
-    /// A real send that has chats to choose from but none picked yet.
-    var needsChat: Bool { groupID == nil && !groups.isEmpty && phase != .practice && phase != .practiceSent }
+    var hasChats: Bool { snapshot?.groups.isEmpty == false }
+    var hasSent: Bool { sendStates.values.contains(.sent) }
+    var isSending: Bool { sendStates.values.contains(.sending) }
+
+    func sendState(for chatID: Int?) -> ChatSendState? { sendStates[chatID] }
+
+    func chats(matching query: String) -> [LinkGroup] {
+        snapshot?.shareSheetChats(matching: query, recentChatIDs: recentChatIDs, suggestedChatID: suggestedChatID) ?? []
+    }
 
     init(context: NSExtensionContext?) {
         self.context = context
@@ -67,14 +69,12 @@ final class ShareModel {
 
     func load() async {
         snapshot = InboxSnapshot.load()
-        // Picked a chat from the share sheet's suggestions row: that one, as donated by ShareSuggestions.
-        let intent = context?.intent as? INSendMessageIntent
         if let snapshot {
-            let lastChatID = ShareSheetChat.lastChatID(for: snapshot.me)
-            groupID = snapshot.shareGroup(fromSuggestion: intent != nil, conversationID: intent?.conversationIdentifier,
-                                          lastChatID: lastChatID)?.id
+            if let intent = context?.intent as? INSendMessageIntent {
+                suggestedChatID = snapshot.shareGroup(fromSuggestion: true, conversationID: intent.conversationIdentifier)?.id
+            }
+            recentChatIDs = ShareSheetChat.recentChatIDs(for: snapshot.me)
         }
-        suggestedRecipients = intent?.recipients?.compactMap(\.displayName) ?? []
         url = await sharedURL()
         if Onboarding.isPractice(url) {
             phase = .practice
@@ -128,8 +128,7 @@ final class ShareModel {
         }
     }
 
-    func send() async {
-        guard !needsChat else { return }
+    func send(to chatID: Int? = nil) async {
         if phase == .practice {
             phase = .practiceSent
             #if DEBUG
@@ -139,50 +138,56 @@ final class ShareModel {
             finishPractice()
             return
         }
-        guard let url else { return }
-        phase = .sending
+        guard phase == .ready, let url,
+              sendStates[chatID] == nil || canRetry(chatID) else { return }
+        sendStates[chatID] = .sending
         let client = APIClient()
         let drafts = ShareDraftStore(accountID: SessionStore.currentUser?.id ?? snapshot?.me, token: client.token)
         do {
-            let result = try await drafts.send(url.absoluteString, note: note, groupID: groupID,
-                                               replacing: savedDraft, using: client)
-            if let token = client.token, token == SessionStore.token {
-                ShareSheetChat.recordSend(result)
+            let result = try await drafts.send(url.absoluteString, note: note, groupID: chatID,
+                                               replacing: savedDrafts[chatID], using: client)
+            savedDrafts[chatID] = nil
+            guard let token = client.token, token == SessionStore.token else {
+                sendStates[chatID] = result.duplicate ? nil : .sent
+                phase = .signedOut(draftSaved: !savedDrafts.isEmpty)
+                return
             }
-            savedDraft = nil
+            ShareSheetChat.recordSend(result)
             InboxSnapshot.update { state in
                 if !state.links.contains(where: { $0.id == result.link.id }) { state.links.insert(result.link, at: 0) }
             }
             WidgetCenter.shared.reloadAllTimelines()
             if result.duplicate {
-                let snapshot = InboxSnapshot.load()
-                let who = snapshot.map { $0.isMine(result.link) ? "You" : $0.name(of: result.link.addedBy) } ?? "Someone"
-                phase = .duplicate(result.link.id, "\(who) already sent this \(LinkFormat.ago(result.link.addedAt).lowercased()).")
+                let state = InboxSnapshot.load()
+                let who = state.map { $0.isMine(result.link) ? "You" : $0.name(of: result.link.addedBy) } ?? "Someone"
+                sendStates[chatID] = .duplicate(result.link.id, "\(who) already sent this \(LinkFormat.ago(result.link.addedAt).lowercased()).")
                 return
             }
-            phase = .sent
             if let state = InboxSnapshot.load() {
                 await ShareSuggestions.donateSend(in: state, groupID: result.link.groupID, limitPhotoWait: true)
             }
-            try? await Task.sleep(for: .seconds(1.1))
-            finish()
+            sendStates[chatID] = .sent
         } catch let failure as ShareSendFailure {
-            if let draft = failure.draft { savedDraft = draft }
+            if let draft = failure.draft { savedDrafts[chatID] = draft }
+            let hint = failure.savedDraft ? " Saved in Profile → Drafts." : ""
+            sendStates[chatID] = .failed(failure.localizedDescription + hint)
             if failure.isSignedOut {
-                phase = .signedOut(draftSaved: failure.savedDraft)
-            } else {
-                let hint = failure.savedDraft ? " Saved in Profile → Drafts." : ""
-                phase = .failed(failure.localizedDescription + hint)
+                phase = .signedOut(draftSaved: !savedDrafts.isEmpty)
             }
         } catch {
-            phase = .failed(error.localizedDescription)
+            sendStates[chatID] = .failed(error.localizedDescription)
         }
     }
 
-    func queueDuplicate() {
-        guard case .duplicate(let id, _) = phase else { return }
+    private func canRetry(_ chatID: Int?) -> Bool {
+        if case .failed? = sendStates[chatID] { return true }
+        return false
+    }
+
+    func queueDuplicate(in chatID: Int?) {
+        guard !isSending, case .duplicate(let id, _)? = sendStates[chatID] else { return }
         guard PendingLinkOpen.enqueue(id) else {
-            phase = .failed("Couldn't open the existing link. Try again.")
+            sendStates[chatID] = .duplicate(id, "Couldn't open the existing link. Try again.")
             return
         }
         context?.completeRequest(returningItems: nil) { expired in
