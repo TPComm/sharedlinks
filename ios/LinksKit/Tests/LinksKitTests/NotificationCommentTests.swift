@@ -46,6 +46,16 @@ struct NotificationCommentTests {
         #expect(server.requests.map(\.method) == ["POST"])
     }
 
+    @Test func expiredSessionIsReportedWithoutRetryingOrRefreshing() async {
+        let server = StubServer(always: .json("{}", status: 401))
+        await #expect(throws: APIError.signedOut) {
+            try await NotificationComment.send("Reply", on: 7, client: server.client()) {
+                Issue.record("Expired session reloaded widgets")
+            }
+        }
+        #expect(server.requests.map(\.method) == ["POST"])
+    }
+
     @Test func failedRefreshKeepsCacheAndDoesNotFailTheSentComment() async throws {
         try await withTempCache { _ in
             let original = try Self.state(seen: false)
