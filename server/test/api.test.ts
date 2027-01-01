@@ -301,6 +301,29 @@ describe("server kill switches", () => {
       expect((await request(kind)).data).toEqual({ open: false });
     }));
 
+  test("removing a member revokes the invite link when chat invite links are disabled", () =>
+    withServer(async (config, app, request) => {
+      const owner = { token: app.accounts.mintSession("owner@example.test", "Owner") };
+      const guest = { token: app.accounts.mintSession("guest@example.test", "Guest") };
+      const { data: { me: guestId } } = await request("/api/state", guest);
+      const chat = await request("/api/groups", { ...owner, body: { members: [guestId] } });
+      expect(chat.status).toBe(201);
+      const groupPath = `/api/groups/${chat.data.group.id}`;
+      const made = await request(`${groupPath}/link`, { ...owner, method: "POST" });
+      expect(made.status).toBe(201);
+      const invitePath = new URL(made.data.link.url).pathname;
+      expect((await request(invitePath)).status).toBe(200);
+
+      config.allowChatInviteLinks = false;
+      const removed = await request(`${groupPath}/members/${guestId}`, { ...owner, method: "DELETE" });
+      expect(removed.status).toBe(200);
+      expect(removed.data.group.members).not.toContain(guestId);
+
+      config.allowChatInviteLinks = true;
+      expect(await request(`${groupPath}/link`, owner)).toMatchObject({ status: 200, data: { link: null } });
+      expect((await request(invitePath)).status).toBe(404);
+    }));
+
   test("disabled comment photos block uploads without affecting text comments or existing images", () =>
     withServer(async (config, app, request, endpoint) => {
       const owner = { token: app.accounts.mintSession("owner@example.test", "Owner") };
