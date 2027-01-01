@@ -137,10 +137,25 @@ function invitePage(config: Config, token: string, invite: { inviter: string | n
 `;
 }
 
+function isVideoDestination({ platform, url }: LinkRow): boolean {
+  const destination = URL.parse(url);
+  if (!destination) return false;
+  const { hostname, pathname, searchParams } = destination;
+  switch (platform) {
+    case "tiktok": return /^\/@[^/]*\/video\/\d+\/?$/.test(pathname);
+    case "instagram": return /^\/(?:share\/)?reels?\/[^/]+\/?$/.test(pathname);
+    case "youtube": return (pathname === "/watch" && !!searchParams.get("v"))
+      || /^\/(?:shorts|live|embed)\/[^/]+\/?$/.test(pathname)
+      || (hostname === "youtu.be" && /^\/[^/]+\/?$/.test(pathname));
+    default: return false;
+  }
+}
+
 function linkPage(config: Config, link: LinkRow | null): string {
   const platform = link ? ({ tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube", x: "X", reddit: "Reddit", facebook: "Facebook" }[link.platform] ?? "") : "";
   const title = link ? link.title || (platform ? `${/^(Instagram|X)$/.test(platform) ? "An" : "A"} ${platform} shared on Links` : "A link shared on Links") : "This link isn't available";
-  const button = platform ? `Watch on ${platform}` : "Open the link";
+  const button = link && platform ? `${isVideoDestination(link) ? "Watch" : "Open"} on ${platform}` : "Open the link";
+  const store = config.appStoreId ? `https://apps.apple.com/app/id${encodeURIComponent(config.appStoreId)}` : "/";
   const url = link ? `${config.publicUrl}/l/${link.share_token}` : "";
   const image = `${config.publicUrl}${link?.thumb_type ? `/l/${link.share_token}/image` : "/icon.png"}`;
   const banner = link && config.appStoreId ? `<meta name="apple-itunes-app" content="app-id=${escapeHtml(config.appStoreId)}, app-argument=${escapeHtml(url)}">` : "";
@@ -149,8 +164,18 @@ function linkPage(config: Config, link: LinkRow | null): string {
 ${link.thumb_type ? `<meta name="twitter:card" content="summary_large_image">${link.thumb_w ? `<meta property="og:image:width" content="${link.thumb_w}">` : ""}${link.thumb_h ? `<meta property="og:image:height" content="${link.thumb_h}">` : ""}` : ""}` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>${escapeHtml(title)}</title>${banner}${og}
-<style>body{font:17px/1.5 -apple-system,system-ui,sans-serif;max-width:30em;margin:3em auto;padding:0 1em}img{max-width:100%;border-radius:16px}a{display:inline-block;background:#1f9d55;color:#fff;padding:.6em 1.4em;border-radius:2em;text-decoration:none;font-weight:600}</style></head>
-<body><h1>${escapeHtml(title)}</h1>${link?.thumb_type ? `<img src="${escapeHtml(image)}" alt="">` : ""}${link ? `<p><a href="${escapeHtml(link.url)}">${escapeHtml(button)}</a></p>` : ""}</body></html>`;
+<style>
+:root{color-scheme:light;--paper:#f6f7f2;--ink:#202c27;--muted:#58655c;--green:#2d6246;--line:#dce2d7;--button-text:#fff}
+@media (prefers-color-scheme: dark){:root{color-scheme:dark;--paper:#171f1a;--ink:#e8eee9;--muted:#acbaaf;--green:#a1d4b0;--line:#37463b;--button-text:#171f1a}}
+body{background:var(--paper);color:var(--ink);font:17px/1.5 -apple-system,system-ui,sans-serif;max-width:30em;margin:3em auto;padding:0 1em}
+img{max-width:100%;border-radius:16px}
+a{color:var(--green);text-underline-offset:3px}
+a:focus-visible{outline:3px solid var(--green);outline-offset:4px}
+.button{display:inline-block;background:var(--green);color:var(--button-text);padding:.6em 1.4em;border-radius:2em;text-decoration:none;font-weight:600}
+footer{border-top:1px solid var(--line);margin-top:2em;padding-top:1em;font-size:14px;color:var(--muted)}
+</style></head>
+<body><main><h1>${escapeHtml(title)}</h1>${link?.thumb_type ? `<img src="${escapeHtml(image)}" alt="">` : ""}${link ? `<p><a class="button" href="${escapeHtml(link.url)}">${escapeHtml(button)}</a></p>` : ""}</main>
+${link ? `<footer>Shared with you on Links · <a href="${escapeHtml(store)}">Get the app</a></footer>` : ""}</body></html>`;
 }
 
 /**
