@@ -1293,7 +1293,11 @@ export function createApp(config: Config, opts: AppOptions = {}) {
           if (!group.members.includes(target)) throw new NotFound("That person isn't in this chat.");
           db.run("DELETE FROM group_members WHERE group_id = ? AND user_id = ?", [id, target]);
           db.run("DELETE FROM favorites WHERE person = ? AND link_id IN (SELECT id FROM links WHERE group_id = ?)", [target, id]);
-          if (db.query("SELECT 1 FROM chat_invite_links WHERE group_id = ?").get(id)) accounts.resetChatLink(id, me);
+          if (!config.allowChatInviteLinks) {
+            db.run("DELETE FROM chat_invite_links WHERE group_id = ?", [id]);
+          } else if (db.query("SELECT 1 FROM chat_invite_links WHERE group_id = ?").get(id)) {
+            accounts.resetChatLink(id, me);
+          }
           return getGroup(id, me);
         });
         push.badges([target]);
