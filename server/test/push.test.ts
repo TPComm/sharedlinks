@@ -627,7 +627,7 @@ describe("pushes", () => {
     await settle();
     expect(sent.map((s) => s.token).sort()).toEqual([ALEX, KIM].sort());
     expect(sent[0]!.body).toMatchObject({
-      aps: { alert: { title: "Sam", body: "commented\nA reply" }, "thread-id": "links-inbox", sound: "default" },
+      aps: { alert: { title: "Sam", body: "commented\nA reply" }, "thread-id": "links-inbox", sound: "default", category: "COMMENT" },
       link_id: id, group_id: data.link.group_id, comment_id: comment,
     });
     expect(sent.find((s) => s.token === ALEX)!.body.aps.badge).toBe(before);
@@ -659,7 +659,7 @@ describe("pushes", () => {
     expect(sent.map((s) => s.token).sort()).toEqual([ALEX, KIM].sort());
     expect(sent.find((s) => s.token === ALEX)!.body).toEqual({
       aps: { alert: { title: "Sam", body: "commented\nPhoto" }, "thread-id": "links-inbox", sound: "default",
-        badge: app.push.toWatch("user_01ALEX") },
+        badge: app.push.toWatch("user_01ALEX"), category: "COMMENT" },
       link_id: data.link.id, group_id: data.link.group_id, comment_id: comment.id,
     });
   });
