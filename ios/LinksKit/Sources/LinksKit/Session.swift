@@ -65,6 +65,7 @@ public enum SessionStore {
     public static func clear() {
         SecItemDelete(baseQuery as CFDictionary)
         LinksConfig.sharedDefaults.removeObject(forKey: userKey)
+        ShareSheetChat.clear()
         PendingLinkOpen.clear()
     }
 

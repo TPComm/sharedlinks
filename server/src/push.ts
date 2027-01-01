@@ -187,7 +187,7 @@ export class Pusher {
       .map(({ user_id }) => this.toPerson(user_id, "alert", (badge) => this.fit({
         aps: {
           alert: { title, body: ["commented", null, comment.body || "Photo"] as const },
-          badge, sound: "default", "thread-id": threadId(comment.group_id, comment.is_default),
+          badge, sound: "default", "thread-id": threadId(comment.group_id, comment.is_default), category: "COMMENT",
         },
         link_id: comment.link_id, group_id: comment.group_id, comment_id: commentId,
       }))));

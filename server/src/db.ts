@@ -84,6 +84,7 @@ export interface GroupRow {
   id: number;
   /** Empty: the app names it after its members. */
   name: string;
+  icon: string | null;
   created_by: string | null;
   created_at: number;
   /** 1 for the legacy chat everyone was in before groups (see migrateToV8). */
@@ -231,6 +232,7 @@ export function openDatabase(dataDir: string, legacyAllowedEmails: string[] = []
   migrateToV26(db);
   migrateToV27(db);
   migrateToV28(db);
+  migrateToV29(db);
   db.transaction(() => {
     const update = db.query("UPDATE links SET share_token = ? WHERE id = ? AND share_token IS NULL");
     for (const row of db.query("SELECT id FROM links WHERE share_token IS NULL").all() as { id: number }[]) {
@@ -381,10 +383,31 @@ function migrateToV28(db: Database) {
   const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
   if (user_version >= 28) return;
   db.transaction(() => {
+    const have = (db.query("PRAGMA table_info(groups)").all() as { name: string }[]).map((c) => c.name);
+    if (!have.includes("icon")) db.run("ALTER TABLE groups ADD COLUMN icon TEXT");
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS group_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        actor TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        value TEXT,
+        created_at REAL NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS group_events_by_group ON group_events (group_id, created_at DESC, id DESC);
+      PRAGMA user_version = 28;
+    `);
+  })();
+}
+
+function migrateToV29(db: Database) {
+  const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
+  if (user_version >= 29) return;
+  db.transaction(() => {
     if (!db.query("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'last_build'").get()) {
       db.exec("ALTER TABLE sessions ADD COLUMN last_build INTEGER");
     }
-    db.exec("PRAGMA user_version = 28");
+    db.exec("PRAGMA user_version = 29");
   })();
 }
 

@@ -28,6 +28,7 @@ export interface Config {
   allowOpenSignup: boolean;
   allowChatInviteLinks: boolean;
   allowCommentPhotos: boolean;
+  rateLimitMultiplier: number;
   /**
    * The old ALLOWED_EMAILS guest list (emails or "@domain.com"). Only the v7 migration reads it, to
    * decide who of those already signed up stays in.
@@ -73,6 +74,7 @@ const enabledByDefault = (value: string | undefined) => value !== "0" && value?.
 
 export function configFromEnv(env: Record<string, string | undefined> = process.env): Config {
   const port = Number(env.PORT ?? 8000);
+  const rateLimitMultiplier = Number(env.RATE_LIMIT_MULTIPLIER?.trim() || "1");
   const passTypeId = env.WALLET_PASS_TYPE_ID?.trim();
   const teamId = (env.WALLET_TEAM_ID ?? env.APNS_TEAM_ID)?.trim();
   const certFile = env.WALLET_PASS_CERT_FILE?.trim();
@@ -98,6 +100,7 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     allowOpenSignup: enabledByDefault(env.ALLOW_OPEN_SIGNUP),
     allowChatInviteLinks: enabledByDefault(env.ALLOW_CHAT_INVITE_LINKS),
     allowCommentPhotos: enabledByDefault(env.ALLOW_COMMENT_PHOTOS),
+    rateLimitMultiplier: Number.isFinite(rateLimitMultiplier) && rateLimitMultiplier >= 0 ? rateLimitMultiplier : 1,
     legacyAllowedEmails: (env.ALLOWED_EMAILS ?? "")
       .split(",")
       .map((e) => e.trim().toLowerCase())

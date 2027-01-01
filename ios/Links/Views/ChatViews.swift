@@ -40,7 +40,8 @@ struct ChatPicker: View {
             Section {
                 choice("All Chats", icon: "tray.full", id: nil)
                 ForEach(inbox.recentChats(limit: 4)) { group in
-                    choice(inbox.destinationTitle(of: group), icon: chatIcon(for: group, at: now), id: group.id)
+                    let title = inbox.destinationTitle(of: group)
+                    choice(group.icon.map { "\($0) \(title)" } ?? title, icon: chatIcon(for: group, at: now), id: group.id)
                 }
             }
             if let group = selected {
@@ -69,10 +70,20 @@ struct ChatPicker: View {
                     .disabled(inbox.otherPeople.isEmpty)
             }
         } label: {
-            Label(selected.map(inbox.destinationTitle(of:)) ?? "All Chats",
-                  systemImage: selected.map { chatIcon(for: $0, at: now) } ?? "tray.full")
-                .labelStyle(.titleAndIcon)
-                .lineLimit(1)
+            Label {
+                Text(selected.map(inbox.destinationTitle(of:)) ?? "All Chats")
+            } icon: {
+                if let icon = selected?.icon {
+                    Text(icon).accessibilityHidden(true)
+                    if selected?.isMuted(at: now) == true {
+                        Image(systemName: "bell.slash").accessibilityLabel("Muted")
+                    }
+                } else {
+                    Image(systemName: selected.map { chatIcon(for: $0, at: now) } ?? "tray.full")
+                }
+            }
+            .labelStyle(.titleAndIcon)
+            .lineLimit(1)
         }
         .accessibilityIdentifier("chatPicker")
         .sheet(isPresented: $showingChats) { ChatListView() }
@@ -192,6 +203,8 @@ struct ChatListView: View {
                 HStack(spacing: 10) {
                     if group.isDirect, let peer = people.first {
                         AvatarView(user: peer, size: 30)
+                    } else if let icon = group.icon {
+                        Text(icon).font(.title3).frame(width: 30).accessibilityHidden(true)
                     } else {
                         Image(systemName: group.isDirect ? "person.crop.circle" : "person.2.fill")
                             .foregroundStyle(.tint)
@@ -267,6 +280,7 @@ struct ChatInfoView: View {
     let openLink: (SharedLink) -> Void
     @State private var choosingDuration = false
     @State private var sharingInvite: ChatInviteShare?
+    @State private var editingIcon = false
     @State private var removingFriend: LinkUser?
     @State private var saving = false
     @State private var failure: String?
@@ -276,7 +290,18 @@ struct ChatInfoView: View {
             Form {
                 if let group = model.inbox.group(groupID) {
                     Section {
-                        Text(model.inbox.destinationTitle(of: group)).font(.headline)
+                        HStack {
+                            if let icon = group.icon {
+                                Text(icon).font(.largeTitle)
+                            }
+                            Text(model.inbox.destinationTitle(of: group)).font(.headline)
+                        }
+                        if !group.isDirect {
+                            Button(group.icon == nil ? "Set Group Icon" : "Change Group Icon", systemImage: "face.smiling") {
+                                editingIcon = true
+                            }
+                            .accessibilityIdentifier("chat.editIcon")
+                        }
                     }
                     TasteMatchSection(group: group, openLink: openLink)
                     if !group.isDefault && !group.isDirect {
@@ -320,6 +345,14 @@ struct ChatInfoView: View {
                             Text(model.inbox.name(of: person))
                         }
                     }
+                    let changes = model.inbox.iconChanges(in: group.id)
+                    if !changes.isEmpty {
+                        Section("Recent Icon Changes") {
+                            ForEach(changes.prefix(5)) { event in
+                                GroupIconNotice(event: event)
+                            }
+                        }
+                    }
                     if group.isDirect, let peer = model.inbox.directPeer(of: group) {
                         Section {
                             Button("Remove Friend", role: .destructive) {
@@ -339,6 +372,11 @@ struct ChatInfoView: View {
         .navigationTitle("Chat Info")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $sharingInvite) { ChatInviteShareSheet(invite: $0) }
+        .sheet(isPresented: $editingIcon) {
+            if let group = model.inbox.group(groupID), !group.isDirect {
+                GroupIconPicker(group: group)
+            }
+        }
         .confirmationDialog(removingFriend.map { "Remove \($0.name) as a friend?" } ?? "", isPresented: Binding(
             get: { removingFriend != nil }, set: { if !$0 { removingFriend = nil } }),
             titleVisibility: .visible, presenting: removingFriend
@@ -356,6 +394,92 @@ struct ChatInfoView: View {
             do { try await model.setChatMuted(group, muted: muted, until: until) }
             catch { failure = error.localizedDescription }
             saving = false
+        }
+    }
+}
+
+struct GroupIconNotice: View {
+    @Environment(AppModel.self) private var model
+    let event: GroupEvent
+
+    private var message: String {
+        let actor = model.inbox.me == event.actor ? "You" : model.inbox.name(of: event.actor)
+        if let icon = event.value {
+            return "\(actor) changed the group icon to \(icon)"
+        }
+        return "\(actor) removed the group icon"
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(message).font(.footnote)
+            Text(event.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute())
+                .font(.caption2)
+        }
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat.iconEvent.\(event.id)")
+    }
+}
+
+private struct GroupIconPicker: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let group: LinkGroup
+    @State private var emoji = ""
+    @State private var saving = false
+    @State private var failure: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    EmojiKeyboardField(text: $emoji, identifier: "chat.iconEmoji")
+                        .frame(minHeight: 44)
+                    HStack {
+                        ForEach(["🔥", "🎬", "😂", "❤️", "✨"], id: \.self) { icon in
+                            Button(icon) { emoji = icon }
+                                .buttonStyle(.borderless)
+                                .font(.title2)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                    }
+                } footer: {
+                    Text("Choose or paste one emoji. Everyone in the group can change it.")
+                }
+                if group.icon != nil {
+                    Button("Remove Icon", role: .destructive) { save(nil) }
+                        .accessibilityIdentifier("chat.removeIcon")
+                }
+            }
+            .navigationTitle("Group Icon")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save(emoji) }
+                        .disabled(saving || !EmojiKeyboardField.canSubmit(emoji) || emoji == group.icon)
+                        .accessibilityIdentifier("chat.saveIcon")
+                }
+            }
+            .disabled(saving)
+            .failureAlert($failure)
+        }
+        .interactiveDismissDisabled(saving)
+    }
+
+    private func save(_ icon: String?) {
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                try await model.setChatIcon(group, to: icon)
+                dismiss()
+            } catch {
+                failure = error.localizedDescription
+            }
         }
     }
 }
