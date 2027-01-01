@@ -118,7 +118,7 @@ function invitePage(config: Config, token: string, invite: { inviter: string | n
   const store = config.appStoreId ? `https://apps.apple.com/app/id${encodeURIComponent(config.appStoreId)}` : "";
   const title = !invite ? "This invite doesn't work anymore" : invite.open ? `${invite.inviter ?? "Someone"} invited you to a chat on Links` : invite.inviter ? `${invite.inviter} invited you to Links` : "You're invited to Links";
   const description = invite
-    ? invite.open ? "Open this link in Links to join the chat. New to Links? Create an account, then open this link again." : "Share articles, videos, recipes, gift ideas and more, and see who's seen them."
+    ? invite.open ? "Open this link in Links, then sign in or create an account to join the chat." : "Share articles, videos, recipes, gift ideas and more, and see who's seen them."
     : "It was already used, cancelled, or it expired. Ask for a new one.";
   const banner = invite && config.appStoreId
     ? `<meta name="apple-itunes-app" content="app-id=${escapeHtml(config.appStoreId)}, app-argument=${escapeHtml(`${config.publicUrl}/invite/${token}`)}">`

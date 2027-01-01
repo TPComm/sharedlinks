@@ -380,11 +380,11 @@ final class AppModel {
         await refresh()
     }
 
-    /// Uploads `data` from the photo picker as my avatar (#97), squared and shrunk first. Throws,
+    /// Uploads `data` from the photo picker as my avatar (#97), cropped and shrunk first. Throws,
     /// like `rename`, for the profile to show.
-    func setPhoto(_ data: Data) async throws {
+    func setPhoto(_ data: Data, crop: ProfilePhoto.Crop = .centered) async throws {
         let session = sessionID
-        guard let jpeg = await Task.detached(operation: { ProfilePhoto.jpeg(from: data) }).value else {
+        guard let jpeg = await Task.detached(operation: { ProfilePhoto.jpeg(from: data, crop: crop) }).value else {
             throw APIError.server("That photo couldn't be opened. Try another one.")
         }
         guard session == sessionID else { return }

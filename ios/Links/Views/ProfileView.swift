@@ -55,6 +55,7 @@ struct ProfileSheet: View {
     /// A rename that failed: its alert comes back with what was typed once the error is closed.
     @State private var retryingRename = false
     @State private var pickedPhoto: PhotosPickerItem?
+    @State private var photoToCrop: ProfilePhotoCropView.Photo?
     @State private var savingPhoto = false
     @State private var choosingPhoto = false
 
@@ -283,11 +284,15 @@ struct ProfileSheet: View {
                 guard let item else { return }
                 pickedPhoto = nil
                 savePhoto {
-                    // .compatible hands over HEIC photos as JPEG.
-                    guard let data = try await item.loadTransferable(type: Data.self) else {
-                        throw APIError.server("That photo couldn't be opened. Try another one.")
-                    }
-                    try await model.setPhoto(data)
+                    photoToCrop = try await ProfilePhotoCropView.Photo.load(item)
+                }
+            }
+            .sheet(item: $photoToCrop) { photo in
+                ProfilePhotoCropView(photo: photo) {
+                    photoToCrop = nil
+                } onConfirm: { crop in
+                    photoToCrop = nil
+                    savePhoto { try await model.setPhoto(photo.data, crop: crop) }
                 }
             }
             .onChange(of: failure) { _, message in

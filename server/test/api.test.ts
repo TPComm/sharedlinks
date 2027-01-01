@@ -289,6 +289,7 @@ describe("server kill switches", () => {
       expect(await request(kind)).toMatchObject({ status: 200, data: { open: false } });
       expect((await request(`/invite/${token}`)).status).toBe(404);
       expect((await request("/api/invites/accept", { ...guest, body: { token } })).status).toBe(404);
+      expect(await signInHere(request, "chatGuest", token)).toMatchObject({ status: 200, data: { group_id: null } });
       config.allowChatInviteLinks = true;
       expect(await request(path, owner)).toMatchObject({ status: 200, data: { link: made.data.link } });
       expect((await request(kind)).data).toEqual({ open: true });
@@ -887,7 +888,7 @@ describe("links", () => {
     const db = new Database(join(dataDir, "links.db"), { readonly: true });
     const { sql } = db.query("SELECT sql FROM sqlite_master WHERE name = 'links'").get() as { sql: string };
     expect(sql).toContain("AUTOINCREMENT");
-    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(28);
+    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(29);
     db.close();
     const { data } = await call("/api/state", { token });
     expect(data.links.map((l: any) => l.url)).toContain("https://de.wikipedia.org/wiki/M%C3%BCnchen");
@@ -2016,8 +2017,8 @@ describe("group chats", () => {
     expect((await state(cy)).groups.filter((g: any) => g.members.includes(dotId))).toHaveLength(2); // and the default chat
   });
 
-  test("chat links can be fetched, reset and disabled without admitting new people", async () => {
-    const chat = (await call("/api/groups", { token: ann, body: { name: "Private secret chat" } })).data.group;
+  test("reusable chat links can be managed and join people without creating direct chats", async () => {
+    const chat = (await call("/api/groups", { token: ann, body: { name: "Private secret chat", members: [cyId] } })).data.group;
     const path = `/api/groups/${chat.id}/link`;
     expect((await call(path, { token: ann })).data.link).toBeNull();
     for (const method of ["GET", "POST", "DELETE"]) {
@@ -2049,12 +2050,20 @@ describe("group chats", () => {
     expect(page.status).toBe(200);
     const html = await page.text();
     expect(html).toContain("invited you to a chat on Links");
-    expect(html).toContain("Create an account, then open this link again.");
+    expect(html).toContain("Open this link in Links, then sign in or create an account to join the chat.");
     expect(html).not.toContain("Private secret chat");
     const guest = await signIn("chatGuest", VERIFIER, token);
-    expect(guest).toMatchObject({ status: 200, data: { group_id: null } });
-    expect(await state(guest.data.token)).toMatchObject({ groups: [], links: [] });
+    expect(guest).toMatchObject({ status: 200, data: { group_id: chat.id } });
+    expect(await state(guest.data.token)).toMatchObject({ groups: [{ id: chat.id, direct: false,
+      members: expect.arrayContaining([annId, cyId, guest.data.user.id]) }], links: [] });
     expect((await call("/api/invites/accept", { token: guest.data.token, body: { token } })).data.group.id).toBe(chat.id);
+    const existing = await signIn("openSignup", VERIFIER);
+    expect(existing.status).toBe(200);
+    expect((await state(existing.data.token)).groups).toEqual([]);
+    expect(await call("/api/invites/accept", { token: existing.data.token, body: { token } })).toMatchObject({
+      status: 200, data: { group: { id: chat.id, members: expect.arrayContaining([existing.data.user.id]) } },
+    });
+    expect((await state(existing.data.token)).groups).toMatchObject([{ id: chat.id, direct: false }]);
     const accept = (value: string) => call("/api/invites/accept", { token: bo, body: { token: value } });
     expect((await accept(token)).data.group.id).toBe(chat.id);
     expect((await accept(token)).data.group.id).toBe(chat.id);
@@ -2093,6 +2102,13 @@ describe("group chats", () => {
     expect(signed.data.token).toBeString();
     expect((await state(signed.data.token)).groups.map((g: any) => g.id)).not.toContain(chat.id);
     expect((await accept(signed.data.token)).status).toBe(400);
+    const newcomer = await signIn("ida", VERIFIER, token);
+    expect(newcomer).toMatchObject({ status: 200, data: { group_id: null } });
+    expect(newcomer.data.token).toBeString();
+    expect(await call("/api/state", { token: newcomer.data.token })).toMatchObject({ status: 200, data: { groups: [] } });
+    expect(await accept(newcomer.data.token)).toMatchObject({
+      status: 400, data: { error: `A chat can have up to ${MAX_GROUP_MEMBERS} people.` },
+    });
   });
 
   test("signing up from a reusable chat link doesn't redeem an unrelated email invite", async () => {
@@ -2104,9 +2120,9 @@ describe("group chats", () => {
     expect(personal.status).toBe(201);
 
     const signed = await signIn("emailGuest", VERIFIER, token);
-    expect(signed).toMatchObject({ status: 200, data: { group_id: null } });
+    expect(signed).toMatchObject({ status: 200, data: { group_id: chat.id } });
     const groups = (await state(signed.data.token)).groups;
-    expect(groups).toEqual([]);
+    expect(groups).toMatchObject([{ id: chat.id, direct: false }]);
     expect((await call("/api/invites", { token: bo })).data.invites).toContainEqual(expect.objectContaining({ id: personal.data.invite.id }));
   });
 
