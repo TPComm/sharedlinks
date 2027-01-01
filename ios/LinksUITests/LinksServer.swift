@@ -58,6 +58,7 @@ struct LinksServer: Sendable {
     struct Group: Decodable, Sendable {
         let id: Int
         let name: String
+        let icon: String?
         let isDefault: Bool
         let isDirect: Bool?
         let members: [String]
@@ -65,7 +66,7 @@ struct LinksServer: Sendable {
         let mutedUntil: Double?
 
         enum CodingKeys: String, CodingKey {
-            case id, name, members
+            case id, name, icon, members
             case isDefault = "default"
             case isDirect = "direct"
             case muted

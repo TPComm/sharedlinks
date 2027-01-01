@@ -1806,6 +1806,46 @@ final class LinksUITests: XCTestCase {
         XCTAssertNil(try server.state(as: server.friend).group(chat.id))
     }
 
+    func testGroupIconCanBeChangedByAMemberAndLeavesNoticesInAnEmptyChat() throws {
+        let meID = try server.state(as: server.me).me
+        let name = "Icons \(shortID())"
+        let chat = try server.startChat(name: name, members: [meID], as: server.friend)
+        leaveAfterwards(chat.id)
+        launch()
+        pickChat(name)
+        openChatPicker()
+        app.buttons["Chat Info"].tap()
+
+        let edit = app.buttons["chat.editIcon"]
+        XCTAssert(edit.waitForExistence(timeout: 10))
+        edit.tap()
+        let save = app.buttons["chat.saveIcon"]
+        XCTAssert(save.waitForExistence(timeout: 10))
+        XCTAssertFalse(save.isEnabled)
+        app.buttons["🔥"].tap()
+        save.tap()
+        XCTAssert(save.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(try server.state(as: server.friend).group(chat.id)?.icon, "🔥")
+        XCTAssert(app.staticTexts["🔥"].exists)
+        app.buttons["Done"].tap()
+
+        let notices = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat.iconEvent."))
+        let change = notices.matching(NSPredicate(format: "label CONTAINS %@", "You changed the group icon to 🔥")).firstMatch
+        XCTAssert(change.waitForExistence(timeout: 10))
+        openChatPicker()
+        XCTAssert(app.buttons["🔥 \(name)"].exists)
+        app.buttons["Chat Info"].tap()
+        edit.tap()
+        let remove = app.buttons["chat.removeIcon"]
+        XCTAssert(remove.waitForExistence(timeout: 10))
+        remove.tap()
+        XCTAssert(remove.waitForNonExistence(timeout: 10))
+        XCTAssertNil(try server.state(as: server.friend).group(chat.id)?.icon)
+        app.buttons["Done"].tap()
+        let removal = notices.matching(NSPredicate(format: "label CONTAINS %@", "You removed the group icon")).firstMatch
+        XCTAssert(removal.waitForExistence(timeout: 10))
+    }
+
     func testChatInfoSavesMuteDurationsAndKeepsLinksVisible() throws {
         let meID = try server.state(as: server.me).me
         let name = "Mute \(shortID())"

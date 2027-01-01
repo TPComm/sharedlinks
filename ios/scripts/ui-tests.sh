@@ -50,7 +50,7 @@ command -v bun >/dev/null || { echo "error: bun isn't installed (https://bun.sh)
 port="$(bun -e 'const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() }); console.log(s.port); s.stop(true)')"
 url="http://127.0.0.1:$port"
 # server/.env skipped: settings from it would leak into the tests. Minted accounts are in already.
-server_env=(DATA_DIR="$tmp/data" HOST=127.0.0.1 PORT="$port" WORKOS_CLIENT_ID=client_E2E)
+server_env=(DATA_DIR="$tmp/data" HOST=127.0.0.1 PORT="$port" WORKOS_CLIENT_ID=client_E2E RATE_LIMIT_MULTIPLIER=0)
 
 (cd "$server_dir" && exec env "${server_env[@]}" bun --no-env-file src/main.ts) >"$logs/server.log" 2>&1 &
 server_pid=$!

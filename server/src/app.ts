@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { Accounts, AuthError, INVITE_TOKEN_RE, MAX_GROUP_MEMBERS, MAX_PHOTO_BYTES, photoType, publicUser, reportPhoto, validatePhoto } from "./accounts.ts";
 import { parseBuildNumber, type Config } from "./config.ts";
@@ -10,6 +11,7 @@ import { changelogPage, landingPage } from "./landing.ts";
 import { REPORT_REASONS } from "./moderation.ts";
 import { fetchMetadata, PREVIEW_VERSION } from "./previews.ts";
 import { Pusher, type PushOptions } from "./push.ts";
+import { createRateLimiter, type RateLimitPolicy } from "./rate-limit.ts";
 import { generateInvitePass } from "./wallet.ts";
 // Embedded in the compiled binary (bun build --compile), for invite pages and their link previews.
 import iconPath from "../../assets/icon/previews/B/default-256.png" with { type: "file" };
@@ -22,6 +24,7 @@ import { BUILD_COMMIT } from "./version.ts";
 // The Unicode RGI set matches whole emoji sequences, not individual emoji code points.
 const REACTION_EMOJI = /^\p{RGI_Emoji}$/v;
 const MAX_REACTION_BYTES = 64;
+const COMMENT_UPLOAD = /^multipart\/form-data(?:\s*;|$)/i;
 
 class NotFound extends Error {}
 /** 413, which Bun itself sent before PUT /api/me/photo raised its body limit. */
@@ -137,10 +140,25 @@ function invitePage(config: Config, token: string, invite: { inviter: string | n
 `;
 }
 
+function isVideoDestination({ platform, url }: LinkRow): boolean {
+  const destination = URL.parse(url);
+  if (!destination) return false;
+  const { hostname, pathname, searchParams } = destination;
+  switch (platform) {
+    case "tiktok": return /^\/@[^/]*\/video\/\d+\/?$/.test(pathname);
+    case "instagram": return /^\/(?:share\/)?reels?\/[^/]+\/?$/.test(pathname);
+    case "youtube": return (pathname === "/watch" && !!searchParams.get("v"))
+      || /^\/(?:shorts|live|embed)\/[^/]+\/?$/.test(pathname)
+      || (hostname === "youtu.be" && /^\/[^/]+\/?$/.test(pathname));
+    default: return false;
+  }
+}
+
 function linkPage(config: Config, link: LinkRow | null): string {
   const platform = link ? ({ tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube", x: "X", reddit: "Reddit", facebook: "Facebook" }[link.platform] ?? "") : "";
   const title = link ? link.title || (platform ? `${/^(Instagram|X)$/.test(platform) ? "An" : "A"} ${platform} shared on Links` : "A link shared on Links") : "This link isn't available";
-  const button = platform ? `Watch on ${platform}` : "Open the link";
+  const button = link && platform ? `${isVideoDestination(link) ? "Watch" : "Open"} on ${platform}` : "Open the link";
+  const store = config.appStoreId ? `https://apps.apple.com/app/id${encodeURIComponent(config.appStoreId)}` : "/";
   const url = link ? `${config.publicUrl}/l/${link.share_token}` : "";
   const image = `${config.publicUrl}${link?.thumb_type ? `/l/${link.share_token}/image` : "/icon.png"}`;
   const banner = link && config.appStoreId ? `<meta name="apple-itunes-app" content="app-id=${escapeHtml(config.appStoreId)}, app-argument=${escapeHtml(url)}">` : "";
@@ -149,8 +167,18 @@ function linkPage(config: Config, link: LinkRow | null): string {
 ${link.thumb_type ? `<meta name="twitter:card" content="summary_large_image">${link.thumb_w ? `<meta property="og:image:width" content="${link.thumb_w}">` : ""}${link.thumb_h ? `<meta property="og:image:height" content="${link.thumb_h}">` : ""}` : ""}` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>${escapeHtml(title)}</title>${banner}${og}
-<style>body{font:17px/1.5 -apple-system,system-ui,sans-serif;max-width:30em;margin:3em auto;padding:0 1em}img{max-width:100%;border-radius:16px}a{display:inline-block;background:#1f9d55;color:#fff;padding:.6em 1.4em;border-radius:2em;text-decoration:none;font-weight:600}</style></head>
-<body><h1>${escapeHtml(title)}</h1>${link?.thumb_type ? `<img src="${escapeHtml(image)}" alt="">` : ""}${link ? `<p><a href="${escapeHtml(link.url)}">${escapeHtml(button)}</a></p>` : ""}</body></html>`;
+<style>
+:root{color-scheme:light;--paper:#f6f7f2;--ink:#202c27;--muted:#58655c;--green:#2d6246;--line:#dce2d7;--button-text:#fff}
+@media (prefers-color-scheme: dark){:root{color-scheme:dark;--paper:#171f1a;--ink:#e8eee9;--muted:#acbaaf;--green:#a1d4b0;--line:#37463b;--button-text:#171f1a}}
+body{background:var(--paper);color:var(--ink);font:17px/1.5 -apple-system,system-ui,sans-serif;max-width:30em;margin:3em auto;padding:0 1em}
+img{max-width:100%;border-radius:16px}
+a{color:var(--green);text-underline-offset:3px}
+a:focus-visible{outline:3px solid var(--green);outline-offset:4px}
+.button{display:inline-block;background:var(--green);color:var(--button-text);padding:.6em 1.4em;border-radius:2em;text-decoration:none;font-weight:600}
+footer{border-top:1px solid var(--line);margin-top:2em;padding-top:1em;font-size:14px;color:var(--muted)}
+</style></head>
+<body><main><h1>${escapeHtml(title)}</h1>${link?.thumb_type ? `<img src="${escapeHtml(image)}" alt="">` : ""}${link ? `<p><a class="button" href="${escapeHtml(link.url)}">${escapeHtml(button)}</a></p>` : ""}</main>
+${link ? `<footer>Shared with you on Links · <a href="${escapeHtml(store)}">Get the app</a></footer>` : ""}</body></html>`;
 }
 
 /**
@@ -226,6 +254,7 @@ export interface AppOptions extends PushOptions {
 export function createApp(config: Config, opts: AppOptions = {}) {
   const db = openDatabase(config.dataDir, config.legacyAllowedEmails);
   const accounts = new Accounts(db, config);
+  const rateLimit = createRateLimiter(config.rateLimitMultiplier);
   const fetchOpts = { allowPrivateNetwork: config.allowPrivateNetwork };
   const pending = new Set<Promise<void>>();
   function track(task: Promise<void>) {
@@ -346,7 +375,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     const settings = db.query("SELECT muted, muted_until FROM group_members WHERE group_id = ? AND user_id = ?")
       .get(r.id, me) as { muted: number; muted_until: number | null };
     const muted = !!settings.muted && (settings.muted_until === null || settings.muted_until > now());
-    return { id: r.id, name: r.name, created_by: r.created_by, created_at: r.created_at, default: !!r.is_default, direct: !!r.is_direct, members,
+    return { id: r.id, name: r.name, icon: r.icon, created_by: r.created_by, created_at: r.created_at, default: !!r.is_default, direct: !!r.is_direct, members,
       muted, muted_until: muted ? settings.muted_until : null };
   }
 
@@ -362,8 +391,8 @@ export function createApp(config: Config, opts: AppOptions = {}) {
    * hidden links, and no seen marks or reactions from people they blocked.
    */
   /**
-   * Who `me` may see (#75): people they share a chat with, plus anyone named on a link in their chats
-   * (a sender, seen mark or reaction from someone who has since left) and people they blocked, so the
+   * Who `me` may see (#75): people they share a chat with, plus anyone named in their chats'
+   * links or history (including people who have since left) and people they blocked, so the
    * app can still name them under Blocked People. Takes `me` as ?1.
    */
   const PEOPLE = `SELECT ?1
@@ -372,6 +401,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     UNION SELECT s.person FROM seen s JOIN links l ON l.id = s.link_id JOIN group_members m ON m.group_id = l.group_id AND m.user_id = ?1
     UNION SELECT r.person FROM reactions r JOIN links l ON l.id = r.link_id JOIN group_members m ON m.group_id = l.group_id AND m.user_id = ?1
     UNION SELECT c.person FROM comments c JOIN links l ON l.id = c.link_id JOIN group_members m ON m.group_id = l.group_id AND m.user_id = ?1
+    UNION SELECT e.actor FROM group_events e JOIN group_members m ON m.group_id = e.group_id AND m.user_id = ?1
     UNION SELECT blocked FROM blocks WHERE blocker = ?1`;
 
   const sees = (me: string, id: string) =>
@@ -384,8 +414,9 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     const blocked = blockedBy(me);
     const links = new Map<number, ReturnType<typeof toLink>>();
     const only = groupId === undefined ? "" : " AND group_id = ?2";
+    const scope = groupId === undefined ? [me] : [me, groupId];
     const rows = db.query(`SELECT links.*, ${MY_FAVORITE} FROM links WHERE ${VISIBLE}${only} ORDER BY added_at DESC`)
-      .all(...(groupId === undefined ? [me] : [me, groupId])) as LinkWithFavorite[];
+      .all(...scope) as LinkWithFavorite[];
     for (const r of rows) {
       links.set(r.id, toLink(r, me));
     }
@@ -402,7 +433,11 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       if (link) applyCommentSummary(link, summary);
     }
     const users = (db.query(`SELECT * FROM users WHERE id IN (${PEOPLE}) ORDER BY created_at`).all(me) as UserRow[]).map((u) => publicUser(u, config.publicUrl));
-    return { me, users, groups: groupsOf(me), links: [...links.values()], blocked: [...blocked] };
+    const group_events = db.query(`SELECT id, group_id, actor, kind, value, created_at FROM group_events
+      WHERE group_id IN (SELECT group_id FROM group_members WHERE user_id = ?1)
+        AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = ?1 AND blocked = group_events.actor)
+        ${only} ORDER BY created_at DESC, id DESC`).all(...scope);
+    return { me, users, groups: groupsOf(me), links: [...links.values()], blocked: [...blocked], group_events };
   }
 
   function toLink(r: LinkWithFavorite, me: string) {
@@ -472,7 +507,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
   }
 
   async function readComment(req: Request) {
-    if (!/^multipart\/form-data(?:\s*;|$)/i.test(req.headers.get("content-type") ?? "")) {
+    if (!COMMENT_UPLOAD.test(req.headers.get("content-type") ?? "")) {
       return { body: commentBody((await readJson(req)).body) };
     }
     const form = await req.formData().catch(() => { throw new BadRequest("Couldn't read the photo upload."); });
@@ -649,6 +684,21 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     return clean;
   }
 
+  function isSingleEmoji(value: unknown): value is string {
+    return typeof value === "string" && Buffer.byteLength(value) <= MAX_REACTION_BYTES && REACTION_EMOJI.test(value);
+  }
+
+  function groupIcon(value: unknown): string | null {
+    if (value === null || value === "") return null;
+    if (!isSingleEmoji(value)) throw new BadRequest("Choose a single emoji.");
+    return value;
+  }
+
+  function writeGroupIcon(id: number, actor: string, icon: string | null, at: number) {
+    db.run("UPDATE groups SET icon = ? WHERE id = ?", [icon, id]);
+    db.run("INSERT INTO group_events (group_id, actor, kind, value, created_at) VALUES (?, ?, 'icon', ?, ?)", [id, actor, icon, at]);
+  }
+
   /**
    * People to add to a chat that already has `have`: user ids of members of Links (not legacy or
    * deleted people) whom `me` can see. Unknown ids are an error, so the app doesn't think it added someone it didn't.
@@ -668,9 +718,25 @@ export function createApp(config: Config, opts: AppOptions = {}) {
 
   type Handler<R extends Request> = (req: R, me: string) => Response | Promise<Response>;
 
+  function clientIP(req: Request, server: Bun.Server<unknown>): string {
+    const peer = server.requestIP(req)?.address;
+    // The Caddy deployment binds Bun to IPv4 loopback; public listeners must not trust this header.
+    if (config.hostname === "127.0.0.1" && peer === "127.0.0.1") {
+      const forwarded = req.headers.get("X-Forwarded-For");
+      const last = forwarded?.slice(forwarded.lastIndexOf(",") + 1).trim();
+      if (last && isIP(last)) return last;
+    }
+    return peer ?? "unknown";
+  }
+
   /** Wrap a route: map errors to JSON, log, and (unless public) require a session. */
-  function route<R extends Request>(handler: Handler<R>, opts: { public?: boolean; logPath?: string; allowOutdated?: boolean } = {}) {
-    return async (req: R): Promise<Response> => {
+  function route<R extends Request>(handler: Handler<R>, opts: {
+    public?: boolean;
+    logPath?: string;
+    allowOutdated?: boolean;
+    limits?: readonly RateLimitPolicy[] | ((req: R) => readonly RateLimitPolicy[]);
+  } = {}) {
+    return async (req: R, server: Bun.Server<unknown>): Promise<Response> => {
       const started = performance.now();
       const pathname = new URL(req.url).pathname;
       const path = opts.logPath ?? pathname;
@@ -686,9 +752,19 @@ export function createApp(config: Config, opts: AppOptions = {}) {
           }, 426);
         } else {
           const me = accounts.sessionUser(bearer(req));
-          res = !me && !opts.public
-            ? json({ error: "Sign in to continue." }, 401)
-            : await handler(req, me ?? "");
+          if (!me && !opts.public) {
+            res = json({ error: "Sign in to continue." }, 401);
+          } else {
+            const policies = typeof opts.limits === "function" ? opts.limits(req) : opts.limits;
+            const retryAfter = policies && config.rateLimitMultiplier > 0
+              ? rateLimit(policies, clientIP(req, server), me ?? "") : null;
+            if (retryAfter === null) {
+              res = await handler(req, me ?? "");
+            } else {
+              res = json({ error: "Too many requests. Please try again later." }, 429);
+              res.headers.set("Retry-After", String(retryAfter));
+            }
+          }
         }
       } catch (e) {
         if (e instanceof AuthError) res = json({ error: e.message }, e.status);
@@ -700,7 +776,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
           res = json({ error: "Something went wrong." }, 500);
         }
       }
-      if (config.logRequests && (path !== "/api/state" || res.status === 426 || res.status >= 500)) {
+      if (res.status === 429 || (config.logRequests && (path !== "/api/state" || res.status === 426 || res.status >= 500))) {
         const ms = Math.round(performance.now() - started);
         console.log(`${req.method} ${path} ${res.status} ${ms}ms${build && build > 0 ? ` build=${build}` : ""}`);
       }
@@ -709,6 +785,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
   }
 
   const pub = { public: true };
+  const inviteWrite = { limits: ["invites"] as const };
   type WithId = Request & { params: { id: string } };
 
   const react = route<WithId>(async (req, me) => {
@@ -720,7 +797,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         db.run("DELETE FROM reactions WHERE link_id = ? AND person = ?", [id, me]);
         return false;
       }
-      if (typeof emoji !== "string" || Buffer.byteLength(emoji) > MAX_REACTION_BYTES || !REACTION_EMOJI.test(emoji)) {
+      if (!isSingleEmoji(emoji)) {
         throw new BadRequest("Choose a single emoji.");
       }
       const before = db.query("SELECT emoji FROM reactions WHERE link_id = ? AND person = ?").get(id, me) as { emoji: string } | null;
@@ -765,7 +842,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
                                           req.headers.get("user-agent") ?? "", String(data.invite ?? ""));
         if (signed.group_id !== null) push.badges([signed.user.id]);
         return json(signed);
-      }, pub),
+      }, { ...pub, limits: ["signIn"] }),
     },
     "/api/auth/logout": {
       POST: route((req) => {
@@ -826,7 +903,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         const bytes = new Uint8Array(await req.arrayBuffer());
         accounts.setPhoto(me, bytes, (change) => asUser(me, change));
         return json(accounts.mePayload(me));
-      }),
+      }, { limits: ["photos"] }),
       DELETE: route((_req, me) => {
         accounts.removePhoto(me, (change) => asUser(me, change));
         return json(accounts.mePayload(me));
@@ -991,6 +1068,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       POST: route(async (req, me) => {
         const data = await readJson(req);
         const name = groupName(data.name);
+        const icon = data.icon === undefined ? null : groupIcon(data.icon);
         const id = asUser(me, () => {
           const members = newMembers(data.members, me, []);
           const at = now();
@@ -999,6 +1077,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
             db.run("INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)", [id, user, at]);
           }
           for (const user of members) ensureDirectChatsFor(db, user, id);
+          if (icon !== null) writeGroupIcon(id, me, icon, at);
           return id;
         });
         return json({ group: getGroup(id, me) }, 201);
@@ -1008,10 +1087,11 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       PATCH: route<WithId>(async (req, me) => {
         const id = groupOf(req.params.id, me);
         const data = await readJson(req);
-        if (data.name === undefined && data.muted === undefined && data.muted_until === undefined) {
-          throw new BadRequest("Choose a name or mute setting.");
+        if (data.name === undefined && data.icon === undefined && data.muted === undefined && data.muted_until === undefined) {
+          throw new BadRequest("Choose a name, icon or mute setting.");
         }
         const name = data.name === undefined ? undefined : groupName(data.name);
+        const icon = data.icon === undefined ? undefined : groupIcon(data.icon);
         if (data.muted !== undefined && typeof data.muted !== "boolean") throw new BadRequest("muted must be a boolean.");
         if (data.muted_until !== undefined && data.muted_until !== null &&
             (typeof data.muted_until !== "number" || !Number.isFinite(data.muted_until) || data.muted_until <= now())) {
@@ -1020,6 +1100,11 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         // Again once the body is in: they may have left while it uploaded.
         asUser(me, () => {
           groupOf(id, me);
+          if (icon !== undefined) {
+            const group = getGroup(id, me);
+            if (group.direct) throw new BadRequest("Only group chats can have an emoji icon.");
+            if (group.icon !== icon) writeGroupIcon(id, me, icon, now());
+          }
           if (name !== undefined) {
             if (getGroup(id, me).direct) throw new BadRequest("Direct chats use the other person's name.");
             db.run("UPDATE groups SET name = ? WHERE id = ?", [name, id]);
@@ -1098,7 +1183,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
           return (!reset && accounts.chatLink(id)) || accounts.resetChatLink(id, me);
         });
         return json({ link }, 201);
-      }),
+      }, inviteWrite),
       DELETE: route<WithId>((req, me) => {
         db.run("DELETE FROM chat_invite_links WHERE group_id = ?", [linkGroup(req.params.id, me)]);
         return json({ link: null });
@@ -1113,7 +1198,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         const { email } = await readJson(req);
         const { invite, token } = asUser(me, () => accounts.createInvite(me, email));
         return json({ invite: { ...invite, url: `${config.publicUrl}/invite/${token}` } }, 201);
-      }),
+      }, inviteWrite),
     },
     // Someone who's already in opens an invite link: connect them with the inviter.
     "/api/invites/accept": {
@@ -1122,7 +1207,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         const id = asUser(me, () => accounts.joinWithInvite(me, String(token ?? "")));
         if (id !== null) push.badges([me]); // the chat's links land in their To Watch
         return json({ group: id === null ? null : getGroup(id, me) });
-      }),
+      }, inviteWrite),
     },
     "/api/invites/kind/:token": {
       GET: route<Request & { params: { token: string } }>((req) => json({ open: !!accounts.openInvite(req.params.token) }),
@@ -1146,7 +1231,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         const { request, notifyUserId } = asUser(me, () => accounts.createFriendRequest(me, email));
         if (notifyUserId && push.enabled) track(push.friendRequest(me, notifyUserId));
         return json({ request }, 201);
-      }),
+      }, inviteWrite),
     },
     "/api/friend-requests/:id": {
       DELETE: route<WithId>((req, me) => {
@@ -1213,7 +1298,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       POST: route((_req, me) => {
         asUser(me, () => accounts.resetWalletInviteToken(me));
         return json({ ok: true });
-      }),
+      }, inviteWrite),
     },
     "/invite/:token": {
       GET: (req: Request & { params: { token: string } }) => {
@@ -1268,7 +1353,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
           if (linkId !== null) push.badges([me]); // a reported link leaves To Watch
         }
         return json({ ok: true }, 201);
-      }),
+      }, { limits: ["reports"] }),
     },
 
     // One-way: the blocker stops seeing the blocked person's links, marks and reactions. The
@@ -1300,7 +1385,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         const data = await readJson(req);
         const { link, duplicate } = await addLink(data.url ?? data.text, data.note, data.group_id, me);
         return json({ link, duplicate }, duplicate ? 200 : 201);
-      }),
+      }, { limits: ["links"] }),
     },
     "/api/links/:id": {
       // Only the sender writes a link's note, so nobody someone blocked can put words under it.
@@ -1344,7 +1429,8 @@ export function createApp(config: Config, opts: AppOptions = {}) {
         if (comment.leftToWatch) push.badges([me]);
         if (push.enabled) track(Promise.resolve().then(() => push.newComment(comment.row.id)));
         return json({ comment: comment.row }, 201);
-      }),
+      }, { limits: (req) => COMMENT_UPLOAD.test(req.headers.get("content-type") ?? "")
+        ? ["comments", "photos"] : ["comments"] }),
     },
     "/api/comments/:id": {
       PATCH: route<WithId>(async (req, me) => {

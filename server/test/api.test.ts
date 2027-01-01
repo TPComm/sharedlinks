@@ -168,6 +168,7 @@ beforeAll(async () => {
     workosApi: fakeWorkOS.url.origin,
     allowPrivateNetwork: true,
     logRequests: false,
+    rateLimitMultiplier: 0,
     previewBackfillMs: 0,
     appleAppIds: ["ABCDE12345.com.yourname.links"],
   };
@@ -571,7 +572,7 @@ describe("browser landing page", () => {
     const res = await call("/");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(res.data).toContain("Good finds.");
+    expect(res.data).toContain('Every app,<br><em>one inbox.</em>');
     expect(res.data).toContain("New here? Create an account in the app.");
     expect(res.data).toContain("No invite needed.");
     expect(res.data).toContain('href="sharedlinks://inbox"');
@@ -886,7 +887,7 @@ describe("links", () => {
     const db = new Database(join(dataDir, "links.db"), { readonly: true });
     const { sql } = db.query("SELECT sql FROM sqlite_master WHERE name = 'links'").get() as { sql: string };
     expect(sql).toContain("AUTOINCREMENT");
-    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(27);
+    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(28);
     db.close();
     const { data } = await call("/api/state", { token });
     expect(data.links.map((l: any) => l.url)).toContain("https://de.wikipedia.org/wiki/M%C3%BCnchen");
@@ -928,6 +929,8 @@ describe("links", () => {
     expect(html).toContain(`property="og:image" content="${link.share_url}/image"`);
     expect(html).toContain('property="og:image:width" content="1"');
     expect(html).toContain('name="twitter:card" content="summary_large_image"');
+    expect(html).toContain('<footer>Shared with you on Links · <a href="/">Get the app</a></footer>');
+    expect(html).toContain("@media (prefers-color-scheme: dark)");
     for (const secret of ["private-note-only", "PetTube", "Two pets", "Riley", friendId]) expect(html).not.toContain(secret);
     const image = await fetch(`${api}/l/${link.token}/image`);
     expect(image.status).toBe(200);
@@ -939,7 +942,9 @@ describe("links", () => {
     for (const bad of ["unknown", "a.b", "a".repeat(65)]) {
       const missing = await fetch(`${api}/l/${bad}`);
       expect(missing.status).toBe(404);
-      expect(await missing.text()).not.toContain('property="og:image"');
+      const unavailable = await missing.text();
+      expect(unavailable).not.toContain('property="og:image"');
+      expect(unavailable).not.toContain("Shared with you on Links");
       expect((await fetch(`${api}/l/${bad}/image`)).status).toBe(404);
     }
     await call(`/api/links/${link.id}`, { method: "DELETE", token });
@@ -1538,6 +1543,68 @@ describe("group chats", () => {
     expect(view.groups).toHaveLength(2);
     expect(view.users.map((u: any) => u.id).sort()).toEqual([annId, boId, user.id].sort());
     expect(view.links).toEqual([]);
+  });
+
+  test("members can set, change and remove a group icon, recording only actual changes", async () => {
+    const make = (body: object) => call("/api/groups", { token: ann, body });
+    const made = await make({ name: "Icon test", members: [boId] });
+    expect(made.status).toBe(201);
+    expect(made.data.group.icon).toBeNull();
+    const { id } = made.data.group;
+    const query = `?group_id=${id}`;
+    expect(await state(ann, query)).toMatchObject({ group_events: [], links: [] });
+    const patch = (body: object, token = bo, group = id) =>
+      call(`/api/groups/${group}`, { method: "PATCH", token, body });
+    const direct = (await state(bo)).groups.find((g: any) => g.direct && g.members.includes(annId));
+    expect((await patch({ icon: "🔥" }, bo, direct.id)).status).toBe(400);
+    expect((await patch({ icon: null }, bo, direct.id)).status).toBe(400);
+    expect((await patch({ icon: "🔥" }, cy)).status).toBe(404);
+    for (const icon of ["a", "🔥🔥", "🔥\n", 123]) {
+      expect((await patch({ icon, name: "Should not rename" })).status).toBe(400);
+      expect((await make({ icon })).status).toBe(400);
+    }
+    expect((await patch({ icon: "🧑🏽‍🚀" })).data.group).toMatchObject({ icon: "🧑🏽‍🚀", name: "Icon test" });
+    expect((await patch({ icon: "🔥" }, ann)).data.group.icon).toBe("🔥");
+    expect((await patch({ icon: "🔥" })).status).toBe(200);
+    expect((await state(bo)).groups.find((g: any) => g.id === id).icon).toBe("🔥");
+    expect((await patch({ icon: null })).data.group.icon).toBeNull();
+    expect((await patch({ icon: "" })).status).toBe(200);
+    expect((await state(ann, query)).group_events).toEqual([
+      expect.objectContaining({ group_id: id, actor: boId, kind: "icon", value: null, created_at: expect.any(Number) }),
+      expect.objectContaining({ group_id: id, actor: annId, kind: "icon", value: "🔥" }),
+      expect.objectContaining({ group_id: id, actor: boId, kind: "icon", value: "🧑🏽‍🚀" }),
+    ]);
+  });
+
+  test("state scopes icon notices to chats I belong to and leaves out blocked actors", async () => {
+    const make = async (members: string[], icon: string) => {
+      const result = await call("/api/groups", { token: ann, body: { members, icon } });
+      expect(result.status).toBe(201);
+      expect(result.data.group.icon).toBe(icon);
+      return result.data.group.id;
+    };
+    const chat = await make([boId], "🎬");
+    const other = await make([boId], "🎮");
+    const secret = await make([cyId], "🎵");
+    const patch = await call(`/api/groups/${chat}`, { method: "PATCH", token: bo, body: { icon: "" } });
+    expect(patch.data.group.icon).toBeNull();
+    expect((await state(bo)).group_events.map((event: any) => event.group_id)).toEqual(expect.arrayContaining([chat, other]));
+    expect((await state(bo)).group_events.map((event: any) => event.group_id)).not.toContain(secret);
+    expect((await call(`/api/state?group_id=${secret}`, { token: bo })).status).toBe(404);
+    const query = `?group_id=${chat}`;
+    expect((await state(bo, query)).group_events).toEqual([
+      expect.objectContaining({ group_id: chat, actor: boId, value: null }),
+      expect.objectContaining({ group_id: chat, actor: annId, value: "🎬" }),
+    ]);
+    const db = new Database(join(dataDir, "links.db"));
+    try {
+      db.run("INSERT INTO blocks (blocker, blocked, created_at) VALUES (?, ?, 0)", [boId, annId]);
+      expect((await state(bo, query)).group_events).toEqual([expect.objectContaining({ actor: boId })]);
+      expect((await state(ann, query)).group_events).toHaveLength(2);
+    } finally {
+      db.run("DELETE FROM blocks WHERE blocker = ? AND blocked = ?", [boId, annId]);
+      db.close();
+    }
   });
 
   test("mute settings are per member, expire, and validate without renaming the chat", async () => {
@@ -2249,16 +2316,26 @@ describe("universal links", () => {
         expect(webPage).toContain(">Open the link</a>");
         expect(webPage).not.toContain("Watch on");
       }
-      app.db.run("UPDATE links SET platform = 'tiktok', title = NULL WHERE id = ?", [link.id]);
+      app.db.run("UPDATE links SET platform = 'tiktok', url = ?, title = NULL WHERE id = ?", ["https://www.tiktok.com/@/video/7506136711311772958", link.id]);
       const page = await (await fetch(server.url.origin + `/l/${link.token}`)).text();
       expect(page).toContain(`app-id=6700000000, app-argument=${link.share_url}`);
       expect(page).toContain("A TikTok shared on Links");
       expect(page).toContain("Watch on TikTok");
       expect(page).not.toContain("Private Sender");
-      expect(page).not.toContain("apps.apple.com");
-      for (const [platform, title] of [["instagram", "An Instagram shared on Links"], ["x", "An X shared on Links"], ["youtube", "A YouTube shared on Links"]]) {
-        app.db.run("UPDATE links SET platform = ?, title = NULL WHERE id = ?", [platform, link.id]);
-        expect(await (await fetch(server.url.origin + `/l/${link.token}`)).text()).toContain(`<title>${title}</title>`);
+      expect(page).toContain('<footer>Shared with you on Links · <a href="https://apps.apple.com/app/id6700000000">Get the app</a></footer>');
+      for (const [platform, title, url, cta] of [
+        ["instagram", "An Instagram shared on Links", "https://www.instagram.com/p/post123", "Open on Instagram"],
+        ["instagram", "An Instagram shared on Links", "https://www.instagram.com/reel/reel123", "Watch on Instagram"],
+        ["x", "An X shared on Links", "https://x.com/example/status/123", "Open on X"],
+        ["reddit", "A Reddit shared on Links", "https://www.reddit.com/r/recipes/comments/recipe", "Open on Reddit"],
+        ["facebook", "A Facebook shared on Links", "https://www.facebook.com/example/posts/123", "Open on Facebook"],
+        ["youtube", "A YouTube shared on Links", "https://www.youtube.com/@example", "Open on YouTube"],
+        ["youtube", "A YouTube shared on Links", "https://www.youtube.com/watch?v=abc", "Watch on YouTube"],
+      ]) {
+        app.db.run("UPDATE links SET platform = ?, title = NULL, url = ? WHERE id = ?", [platform, url, link.id]);
+        const current = await (await fetch(server.url.origin + `/l/${link.token}`)).text();
+        expect(current).toContain(`<title>${title}</title>`);
+        expect(current).toContain(`href="${url}">${cta}</a>`);
       }
     } finally {
       server.stop(true);
