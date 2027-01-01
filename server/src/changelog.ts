@@ -1,5 +1,11 @@
 export const changelog: { date: string; changes: { title: string; detail: string }[] }[] = [
   {
+    date: "2027-01-01",
+    changes: [
+      { title: "Instant Send from the iPhone share sheet", detail: "Preview your link, add an optional note, then tap Send next to each chat that should get it. Recent destinations are listed first, and you can search by chat or member name. Tap Done when you’re finished." },
+    ],
+  },
+  {
     date: "2026-12-31",
     changes: [
       { title: "Send copied links in one tap", detail: "Copy a link in another app and open Links to send it to your current chat with one tap. You can turn the banner off in Profile → Settings → Copied link banner." },

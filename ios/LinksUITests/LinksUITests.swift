@@ -2255,19 +2255,16 @@ final class LinksUITests: XCTestCase {
         app.buttons["Cancel"].firstMatch.tap()
     }
 
-    /// The Share Extension's Chat row. Its Send can't reach this test server (the extension
-    /// doesn't get the app's LINKS_SERVER_URL), so APIClientTests cover the `group_id` it sends.
     func testTheShareSheetsToRowPicksAChat() throws {
         let meID = try server.state(as: server.me).me
         let name = "Shared \(shortID())"
         let chat = try server.startChat(name: name, members: [meID], as: server.friend)
         leaveAfterwards(chat.id)
-        let unnamed = try server.startChat(name: "", members: [meID], as: server.friend)
-        leaveAfterwards(unnamed.id)
+        let second = try server.startChat(name: "\(name) Second", members: [meID], as: server.friend)
+        leaveAfterwards(second.id)
+        let stale = try server.startChat(name: "\(name) Stale", members: [meID], as: server.friend)
+        leaveAfterwards(stale.id)
         let everyone = try seed(by: server.friend)
-        let friendID = try server.state(as: server.friend).me
-        let direct = try server.state(as: server.me).groups.filter { $0.isDirect == true && $0.members.contains(friendID) }
-        XCTAssertEqual(direct.count, 1, "group mates should have exactly one direct chat")
 
         launch()
         waitForRow(everyone, in: "toWatch").tap()
@@ -2280,36 +2277,37 @@ final class LinksUITests: XCTestCase {
         }
         app.cells["Links"].firstMatch.tap()
 
-        // It starts on Everyone, and says who the picked chat's link goes to.
-        let to = app.buttons["share.chat"]
-        XCTAssert(to.waitForExistence(timeout: 30), "no Chat row in the Share Extension")
-        func checkSelection(_ title: String, line: UInt = #line) {
-            let selection = [to.label, to.value as? String ?? ""].joined(separator: " ")
-            XCTAssertTrue(selection.contains(title), selection, line: line)
-        }
-        checkSelection("Everyone")
-        to.tap()
-        let friend = app.buttons["Friend"].firstMatch
-        var foundFriend = friend.waitForExistence(timeout: 10)
-        // The extension can still be resizing when the first tap's hit point is computed.
-        if !foundFriend, to.isHittable, !app.buttons["Everyone"].firstMatch.exists {
-            to.tap()
-            foundFriend = friend.waitForExistence(timeout: 10)
-        }
-        XCTAssert(foundFriend, "no direct destination for Friend")
-        XCTAssert(app.buttons["Friend (Group)"].exists, "the existing unnamed group should stay available separately")
-        friend.tap()
-        checkSelection("Friend")
-        XCTAssert(app.staticTexts["Goes to Friend."].waitForExistence(timeout: 5), "the direct chat should only send to Friend")
+        let search = app.textFields["share.search"]
+        XCTAssert(search.waitForExistence(timeout: 30), "no search in the Share Extension")
+        let note = "A note for both chats"
+        type(note, into: app.textFields["share.note"])
+        type("No such chat \(shortID())\n", into: search)
+        let send = app.buttons["share.send.\(chat.id)"]
+        XCTAssertFalse(send.exists, "search should hide chats that don't match")
+        app.buttons["Clear Search"].tap()
+        type("\(name)\n", into: search)
+        XCTAssert(send.waitForExistence(timeout: 10), "no \(name) in the chat list")
+        XCTAssert(app.staticTexts["share.chat.\(chat.id)"].exists)
+        XCTAssert(app.staticTexts["Friend"].firstMatch.exists, "no group member subtitle")
+        send.tap()
+        let sent = app.descendants(matching: .any)["share.sent.\(chat.id)"]
+        XCTAssert(sent.waitForExistence(timeout: 30), "first chat wasn't marked sent")
+        scrolledTo(app.buttons["share.send.\(second.id)"]).tap()
+        XCTAssert(app.descendants(matching: .any)["share.sent.\(second.id)"].waitForExistence(timeout: 30))
+        XCTAssert(sent.exists, "sending to another chat shouldn't clear the first result")
 
-        to.tap()
-        let pick = app.buttons[name].firstMatch
-        XCTAssert(pick.waitForExistence(timeout: 30), "no \(name) in the chat picker")
-        pick.tap()
-        checkSelection(name)
-        XCTAssert(app.staticTexts["Goes to Friend."].waitForExistence(timeout: 5), "the footer doesn't follow the chat")
-        app.buttons["Cancel"].firstMatch.tap()
-        XCTAssert(to.waitForNonExistence(timeout: 10), "the Share Extension stayed open")
+        try server.leaveChat(stale.id, as: server.me)
+        let retry = app.buttons["share.send.\(stale.id)"]
+        scrolledTo(retry).tap()
+        let error = app.staticTexts["share.error.\(stale.id)"]
+        XCTAssert(error.waitForExistence(timeout: 30))
+        XCTAssert(error.label.contains("Saved in Profile → Drafts."))
+        XCTAssertEqual(retry.label, "Retry to \(name) Stale")
+
+        app.buttons["share.done"].tap()
+        XCTAssert(search.waitForNonExistence(timeout: 10), "the Share Extension stayed open")
+        let copies = try server.state(as: server.me).links.filter { $0.url == everyone.url && $0.note == note }
+        XCTAssertEqual(Set(copies.map(\.groupID)), Set([chat.id, second.id]))
     }
 
     func testSharingARowBackToItsChatOpensTheOriginalLink() throws {
@@ -2323,10 +2321,10 @@ final class LinksUITests: XCTestCase {
             sheet.cells["More"].tap()
         }
         app.cells["Links"].firstMatch.tap()
-        let send = app.buttons["share.send"]
-        XCTAssert(send.waitForExistence(timeout: 30), "no Links compose sheet")
-        send.tap()
-        let existing = app.buttons["share.openExistingLink"]
+        let send = app.buttons["share.send.\(link.groupID)"]
+        XCTAssert(app.textFields["share.search"].waitForExistence(timeout: 30), "no Links compose sheet")
+        scrolledTo(send).tap()
+        let existing = app.buttons["share.openExistingLink.\(link.groupID)"]
         XCTAssert(existing.waitForExistence(timeout: 30), "no duplicate notice")
         existing.tap()
         XCTAssert(existing.waitForNonExistence(timeout: 15), "the Share extension stayed open")

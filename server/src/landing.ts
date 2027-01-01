@@ -134,7 +134,7 @@ ${banner}`,
       <div class="features steps">
         <div>
           <img src="/share-sheet.webp" width="540" height="270" loading="lazy" alt="Links beside Messages and Mail in the iPhone share sheet">
-          <span class="number" aria-hidden="true">01 /</span><h3>Find it. Share it.</h3><p>Add friends by email or invite them with a link. When you find something they’d love, send it from your iPhone’s share sheet with a note if you like.</p>
+          <span class="number" aria-hidden="true">01 /</span><h3>Find it. Share it.</h3><p>Add friends by email or invite them with a link. When you find something they’d love, open Links in your iPhone’s share sheet, add a note if you like, then tap Send next to each chat.</p>
         </div>
         <div>
           <img src="/queue-widget.webp" width="640" height="320" loading="lazy" alt="Recent links in the Queue widget on the iPhone Home Screen">
