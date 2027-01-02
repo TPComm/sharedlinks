@@ -568,7 +568,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     if (body.includes("@") && byName.size) {
       const names = [...byName.keys()].sort((a, b) => b.length - a.length)
         .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-      const pattern = new RegExp(`(?<![@\\p{L}\\p{M}\\p{N}_])@(${names.join("|")})(?![\\p{L}\\p{M}\\p{N}_])`, "gu");
+      const pattern = new RegExp(`(?<![^\\s\\p{Ps}\\p{Pi}"'])@(${names.join("|")})(?![\\p{L}\\p{M}\\p{N}_])`, "gu");
       for (const [, name] of body.toLowerCase().matchAll(pattern)) {
         const ids = byName.get(name!)!;
         if (ids.length === 1) requested.add(ids[0]!);

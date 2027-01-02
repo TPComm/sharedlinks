@@ -71,6 +71,14 @@ struct CommentsTests {
         #expect(CommentMentions.mentionedIDs(in: "@Samwise mail@Sam", members: members).isEmpty)
     }
 
+    @Test func ignoresMentionsInURLPathsButMatchesAnOpeningQuote() {
+        let members = [LinkUser(id: "alice", name: "Alice")]
+        let url = "https://www.tiktok.com/@alice/video/123"
+        #expect(CommentMentions.mentionedIDs(in: url, members: members).isEmpty)
+        #expect(CommentMentions.ranges(in: url, members: members, mentioned: []).isEmpty)
+        #expect(CommentMentions.mentionedIDs(in: "Hey \"@Alice\"", members: members) == ["alice"])
+    }
+
     @Test func duplicateNamesRequireSelection() {
         let members = [LinkUser(id: "one", name: "Sam"), LinkUser(id: "two", name: "Sam")]
         #expect(CommentMentions.mentionedIDs(in: "@Sam", members: members).isEmpty)

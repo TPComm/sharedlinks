@@ -53,7 +53,7 @@ public enum CommentMentions {
         guard !names.isEmpty else { return [] }
         let alternatives = names.keys.sorted { $0.utf16.count > $1.utf16.count }
             .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
-        let pattern = "(?<![@\\p{L}\\p{M}\\p{N}_])@(?:\(alternatives))(?![\\p{L}\\p{M}\\p{N}_])"
+        let pattern = "(?<![^\\s\\p{Ps}\\p{Pi}\"'])@(?:\(alternatives))(?![\\p{L}\\p{M}\\p{N}_])"
         guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
         return regex.matches(in: body, range: NSRange(body.startIndex..., in: body)).compactMap { match in
             guard let range = Range(match.range, in: body),

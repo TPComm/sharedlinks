@@ -2881,6 +2881,19 @@ describe("comment threads", () => {
     expect(db.query("SELECT user_id FROM comment_mentions WHERE comment_id = ?").all(comment.id)).toEqual([]);
   });
 
+  test("ignores mentions in URL paths but matches an opening quote", async () => {
+    const alice = mint("alice@comments.test", "Alice");
+    const aliceId = (await state(alice)).me;
+    const group = (await call("/api/groups", { token: ann, body: { members: [aliceId] } })).data.group;
+    const link = await send(group.id);
+    const url = await post(link.id, ann, "https://www.tiktok.com/@alice/video/123");
+    expect(url.status).toBe(201);
+    expect(url.data.comment.mentions).toBeUndefined();
+    const quoted = await post(link.id, ann, 'Hey "@Alice"');
+    expect(quoted.status).toBe(201);
+    expect(quoted.data.comment.mentions).toEqual([aliceId]);
+  });
+
   test("photo comments accept JSON-encoded and repeated mention fields", async () => {
     const link = await send();
     const path = api + `/api/links/${link.id}/comments`;
