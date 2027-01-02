@@ -193,6 +193,20 @@ describe("claimLegacy", () => {
     ]);
   });
 
+  test("moves mentions of the legacy person without keeping self-mentions or duplicates", () => {
+    const a = setup();
+    db.exec(`
+      INSERT INTO comments (id, link_id, person, body, created_at) VALUES
+        (1, 2, 'user_B', '@Sam', 1), (2, 2, 'user_A', '@Sam', 2), (3, 2, 'user_B', '@Sam', 3);
+      INSERT INTO comment_mentions (comment_id, user_id) VALUES
+        (1, 'legacy:Sam'), (2, 'legacy:Sam'), (3, 'legacy:Sam'), (3, 'user_A');
+    `);
+    a.claimLegacy("user_A", "legacy:Sam");
+    expect(rows("SELECT * FROM comment_mentions ORDER BY comment_id")).toEqual([
+      { comment_id: 1, user_id: "user_A" }, { comment_id: 3, user_id: "user_A" },
+    ]);
+  });
+
   test("keeps the blocks and reports on the legacy person, skipping a block of themselves", () => {
     const a = setup();
     db.exec(`

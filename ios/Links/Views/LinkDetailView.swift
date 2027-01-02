@@ -76,7 +76,7 @@ private struct LinkPage: View {
                     actions
                     reactions.id("reactions")
                     receipts.id("seen")
-                    CommentThreadView(thread: thread, linkID: link.id) { selectedPerson = $0 }
+                    CommentThreadView(thread: thread, linkID: link.id, groupID: link.groupID) { selectedPerson = $0 }
                         .id("comments")
                 }
                 .padding(.horizontal, 20)
@@ -89,7 +89,7 @@ private struct LinkPage: View {
             .navigationTitle(link.platform.noun)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
-            .safeAreaInset(edge: .bottom) { CommentComposer(thread: thread, linkID: link.id) }
+            .safeAreaInset(edge: .bottom) { CommentComposer(thread: thread, linkID: link.id, groupID: link.groupID) }
             .scrollDismissesKeyboard(.interactively)
             .task {
                 await thread.load(link.id, model: model)

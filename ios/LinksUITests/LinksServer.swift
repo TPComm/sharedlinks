@@ -97,9 +97,10 @@ struct LinksServer: Sendable {
         let body: String
         let editedAt: Double?
         let hasPhoto: Bool?
+        let mentions: [String]?
 
         enum CodingKeys: String, CodingKey {
-            case id, person, body
+            case id, person, body, mentions
             case editedAt = "edited_at"
             case hasPhoto = "has_photo"
         }

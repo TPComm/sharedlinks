@@ -249,17 +249,22 @@ public struct APIClient: Sendable {
         return result.comments
     }
 
-    public func addComment(_ linkID: Int, body: String, photo: Data? = nil) async throws -> LinkComment {
+    public func addComment(_ linkID: Int, body: String, photo: Data? = nil, mentions: [String] = []) async throws -> LinkComment {
         struct Envelope: Decodable { let comment: LinkComment }
         let path = "api/links/\(linkID)/comments"
         guard let photo else {
-            let result: Envelope = try await send("POST", path, json: ["body": body])
+            let result: Envelope = try await send("POST", path, json: commentJSON(body, mentions: mentions))
             return result.comment
         }
         let boundary = UUID().uuidString
         var upload = request("POST", path)
         upload.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         var payload = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"body\"\r\n\r\n\(body)\r\n".utf8)
+        if !mentions.isEmpty {
+            payload.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"mentions\"\r\n\r\n".utf8))
+            payload.append(try Self.encoder.encode(mentions))
+            payload.append(Data("\r\n".utf8))
+        }
         payload.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"comment.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8))
         payload.append(photo)
         payload.append(Data("\r\n--\(boundary)--\r\n".utf8))
@@ -278,10 +283,16 @@ public struct APIClient: Sendable {
         return data
     }
 
-    public func editComment(_ id: Int, body: String) async throws -> LinkComment {
+    public func editComment(_ id: Int, body: String, mentions: [String] = []) async throws -> LinkComment {
         struct Envelope: Decodable { let comment: LinkComment }
-        let result: Envelope = try await send("PATCH", "api/comments/\(id)", json: ["body": body])
+        let result: Envelope = try await send("PATCH", "api/comments/\(id)", json: commentJSON(body, mentions: mentions))
         return result.comment
+    }
+
+    private func commentJSON(_ body: String, mentions: [String]) -> [String: Any] {
+        var json: [String: Any] = ["body": body]
+        if !mentions.isEmpty { json["mentions"] = mentions }
+        return json
     }
 
     public func deleteComment(_ id: Int) async throws {

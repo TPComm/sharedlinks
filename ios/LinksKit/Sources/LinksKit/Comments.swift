@@ -9,13 +9,26 @@ public struct LinkComment: Codable, Sendable, Hashable, Identifiable {
     public let editedAt: Date?
     private let photoAttached: Bool?
     public var hasPhoto: Bool { photoAttached == true }
+    public let mentions: [String]
 
     enum CodingKeys: String, CodingKey {
-        case id, person, body
+        case id, person, body, mentions
         case linkID = "link_id"
         case createdAt = "created_at"
         case editedAt = "edited_at"
         case photoAttached = "has_photo"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let comment = try decoder.container(keyedBy: CodingKeys.self)
+        id = try comment.decode(Int.self, forKey: .id)
+        linkID = try comment.decode(Int.self, forKey: .linkID)
+        person = try comment.decode(String.self, forKey: .person)
+        body = try comment.decode(String.self, forKey: .body)
+        createdAt = try comment.decode(Date.self, forKey: .createdAt)
+        editedAt = try comment.decodeIfPresent(Date.self, forKey: .editedAt)
+        photoAttached = try comment.decodeIfPresent(Bool.self, forKey: .photoAttached)
+        mentions = try comment.decodeIfPresent([String].self, forKey: .mentions) ?? []
     }
 
     public static let bodyLimit = 1_000

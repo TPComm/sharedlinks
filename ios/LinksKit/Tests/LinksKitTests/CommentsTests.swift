@@ -23,9 +23,67 @@ struct CommentsTests {
         #expect(comment.createdAt == Date(timeIntervalSince1970: 1794525800.25))
         #expect(comment.editedAt == nil)
         #expect(!comment.hasPhoto)
+        #expect(comment.mentions.isEmpty)
         let edited = try Fixture.decode(LinkComment.self, Self.comment.replacingOccurrences(of: "null", with: "1794525900"))
         #expect(edited.editedAt == Date(timeIntervalSince1970: 1794525900))
         #expect(try APIClient.decoder.decode(LinkComment.self, from: APIClient.encoder.encode(edited)) == edited)
+    }
+
+    @Test func decodesCommentMentionIDs() throws {
+        let withMentions = String(Self.comment.dropLast()) + #","mentions":["friend","another"]}"#
+        let comment = try Fixture.decode(LinkComment.self, withMentions)
+        #expect(comment.mentions == ["friend", "another"])
+        #expect(try APIClient.decoder.decode(LinkComment.self, from: APIClient.encoder.encode(comment)) == comment)
+    }
+
+    @Test func findsActiveQueriesAndInsertsNames() {
+        let user = LinkUser(id: "friend", name: "Sam Jones")
+        #expect(CommentMentions.query(in: "@") == "")
+        #expect(CommentMentions.query(in: "Hi\n@sAm jo") == "sAm jo")
+        #expect(CommentMentions.inserting(user, into: "Hi\n@sAm jo") == "Hi\n@Sam Jones ")
+        for draft in ["", "mail@sam", "Hi @Sam ", "Hi @@sam"] {
+            #expect(CommentMentions.query(in: draft) == nil)
+            #expect(CommentMentions.inserting(user, into: draft) == draft)
+        }
+    }
+
+    @Test func suggestsEligibleMembersWithPrefixesFirst() {
+        let members = [
+            LinkUser(id: "substring", name: "Little Sam"), LinkUser(id: "prefix", name: "Sam Jones"),
+            LinkUser(id: "me", name: "Sam Adams"), LinkUser(id: "blocked", name: "Sam Smith"),
+        ]
+        let eligible = CommentMentions.eligibleMembers(members, me: "me", blocked: ["blocked"])
+        #expect(CommentMentions.suggestions(for: "sAM", among: eligible).map(\.id) == ["prefix", "substring"])
+        #expect(CommentMentions.suggestions(for: "", among: eligible) == eligible)
+        #expect(CommentMentions.suggestions(for: "missing", among: eligible).isEmpty)
+    }
+
+    @Test func extractsAndHighlightsWholeNamesAtBoundaries() {
+        let members = [
+            LinkUser(id: "short", name: "Sam"), LinkUser(id: "long", name: "Sam Jones"),
+            LinkUser(id: "punctuation", name: "J. Álvarez"),
+        ]
+        let body = "🙂 (@sAm Jones), @J. álvarez! @Sam Jones. mail@Sam @Samwise"
+        #expect(CommentMentions.mentionedIDs(in: body, members: members) == ["long", "punctuation"])
+        #expect(CommentMentions.ranges(in: body, members: members, mentioned: ["long"]).map { String(body[$0]) } == ["@sAm Jones", "@Sam Jones"])
+        #expect(CommentMentions.ranges(in: body, members: members, mentioned: []).map { String(body[$0]) } == ["@sAm Jones", "@J. álvarez", "@Sam Jones"])
+        #expect(CommentMentions.mentionedIDs(in: body, members: []).isEmpty)
+        #expect(CommentMentions.mentionedIDs(in: "@Samwise mail@Sam", members: members).isEmpty)
+    }
+
+    @Test func ignoresMentionsInURLPathsButMatchesAnOpeningQuote() {
+        let members = [LinkUser(id: "alice", name: "Alice")]
+        let url = "https://www.tiktok.com/@alice/video/123"
+        #expect(CommentMentions.mentionedIDs(in: url, members: members).isEmpty)
+        #expect(CommentMentions.ranges(in: url, members: members, mentioned: []).isEmpty)
+        #expect(CommentMentions.mentionedIDs(in: "Hey \"@Alice\"", members: members) == ["alice"])
+    }
+
+    @Test func duplicateNamesRequireSelection() {
+        let members = [LinkUser(id: "one", name: "Sam"), LinkUser(id: "two", name: "Sam")]
+        #expect(CommentMentions.mentionedIDs(in: "@Sam", members: members).isEmpty)
+        #expect(CommentMentions.mentionedIDs(in: "@Sam", members: members, selected: ["two"]) == ["two"])
+        #expect(CommentMentions.mentionedIDs(in: "No name", members: members, selected: ["two"]).isEmpty)
     }
 
     @Test func decodesActivityAndKeepsOldCachesCompatible() throws {
@@ -98,6 +156,18 @@ struct CommentsTests {
     @Test func commentErrorsAreNotTreatedAsEmptyThreads() async throws {
         let server = StubServer(always: .json(#"{"error":"No access"}"#, status: 403))
         await #expect(throws: APIError.server("No access")) { try await server.client().comments(7) }
+    }
+
+    @Test func sendsMentionIDsInTextAndPhotoComments() async throws {
+        let server = StubServer(always: .json(#"{"comment":\#(Self.comment)}"#))
+        let client = server.client()
+        _ = try await client.addComment(7, body: "@Friend", mentions: ["friend"])
+        _ = try await client.editComment(42, body: "@Friend", mentions: ["friend"])
+        _ = try await client.addComment(7, body: "@Friend", photo: Data([0xff]), mentions: ["friend"])
+        #expect(server.requests[0].canonicalJSON == #"{"body":"@Friend","mentions":["friend"]}"#)
+        #expect(server.requests[1].canonicalJSON == #"{"body":"@Friend","mentions":["friend"]}"#)
+        let multipart = try #require(server.requests[2].body)
+        #expect(multipart.range(of: Data("name=\"mentions\"\r\n\r\n[\"friend\"]\r\n".utf8)) != nil)
     }
 
     @Test func uploadsAndDownloadsCommentPhotosWithAuthentication() async throws {

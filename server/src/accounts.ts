@@ -486,6 +486,8 @@ export class Accounts {
       if (!legacy) throw new BadRequest("That person was already claimed.");
       this.db.run("UPDATE links SET added_by = ? WHERE added_by = ?", [userId, legacyId]);
       this.db.run("UPDATE comments SET person = ? WHERE person = ?", [userId, legacyId]);
+      this.db.run("UPDATE OR IGNORE comment_mentions SET user_id = ? WHERE user_id = ?", [userId, legacyId]);
+      this.db.run("DELETE FROM comment_mentions WHERE user_id = ? AND comment_id IN (SELECT id FROM comments WHERE person = ?)", [userId, userId]);
       this.db.run("UPDATE OR IGNORE group_members SET user_id = ? WHERE user_id = ?", [userId, legacyId]);
       for (const table of ["seen", "reactions"]) {
         this.db.run(`UPDATE OR IGNORE ${table} SET person = ? WHERE person = ?`, [userId, legacyId]);

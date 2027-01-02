@@ -851,12 +851,12 @@ final class AppModel {
         }
     }
 
-    func saveComment(_ linkID: Int, comment: LinkComment?, body: String, photo: Data?) async throws {
+    func saveComment(_ linkID: Int, comment: LinkComment?, body: String, photo: Data?, mentions: [String] = []) async throws {
         try await changeComment {
             if let comment {
-                _ = try await self.client.editComment(comment.id, body: body)
+                _ = try await self.client.editComment(comment.id, body: body, mentions: mentions)
             } else {
-                _ = try await self.client.addComment(linkID, body: body, photo: photo)
+                _ = try await self.client.addComment(linkID, body: body, photo: photo, mentions: mentions)
             }
         }
     }

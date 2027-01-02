@@ -8,7 +8,7 @@ enum FeatureTour: String, CaseIterable, Identifiable {
     case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
     case appIcon, friendRequests, personSheet, notificationActions, groupIcons, profilePhotoCrop, clipboardBanner, removeGroupMember
     case instantShareSheet
-    case sentCommentSnippets
+    case sentCommentSnippets, commentMentions
 
     var id: String { rawValue }
 
@@ -144,6 +144,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .sentCommentSnippets:
             Page(symbol: "bubble.left", title: "See Replies in Sent",
                  body: "Sent shows a preview of the latest comment on each link. Choose With Comments from the filter to see just the links with replies.",
+                 action: nil)
+        case .commentMentions:
+            Page(symbol: "at", title: "Mention People in Comments",
+                 body: "Type @ in a comment and pick someone from the chat. When you send it, their comment notification tells them you mentioned them.",
                  action: nil)
         }
     }

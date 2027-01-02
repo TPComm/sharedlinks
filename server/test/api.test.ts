@@ -939,7 +939,7 @@ describe("links", () => {
     const db = new Database(join(dataDir, "links.db"), { readonly: true });
     const { sql } = db.query("SELECT sql FROM sqlite_master WHERE name = 'links'").get() as { sql: string };
     expect(sql).toContain("AUTOINCREMENT");
-    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(30);
+    expect((db.query("PRAGMA user_version").get() as any).user_version).toBe(31);
     db.close();
     const { data } = await call("/api/state", { token });
     expect(data.links.map((l: any) => l.url)).toContain("https://de.wikipedia.org/wiki/M%C3%BCnchen");
@@ -2853,6 +2853,63 @@ describe("comment threads", () => {
     expect(await summary(link.id, ann)).toMatchObject({ comment_count: 1, last_comment: { person: boId, snippet: "Updated", at: first.created_at } });
     expect((await call(`/api/comments/${first.id}`, { token: bo, method: "DELETE" })).status).toBe(200);
     expect(await summary(link.id, ann)).toMatchObject({ comment_count: 0, last_comment: null });
+  });
+
+  test("records explicit and plain-text mentions for current chat members and replaces them on edit", async () => {
+    const cyId = (await state(cy)).me;
+    const longName = mint("long@comments.test", "Comment Ann Jr.");
+    const longId = (await state(longName)).me;
+    const group = (await call("/api/groups", { token: ann, body: { members: [boId, longId] } })).data.group;
+    const link = await send(group.id);
+    const path = `/api/links/${link.id}/comments`;
+    const body = "(@cOmMeNt aNn Jr.!), @Comment Bo, @Comment Cy, mail@Comment Ann, @Comment Annabel";
+    const made = await call(path, { token: bo, body: { body, mentions: [longId, longId, boId, cyId] } });
+    expect(made.status).toBe(201);
+    const comment = made.data.comment;
+    expect(comment.mentions).toEqual([longId]);
+    expect((await thread(link.id, ann)).data.comments).toEqual([comment]);
+
+    const editPath = `/api/comments/${comment.id}`;
+    const edit = (body: unknown) => call(editPath, { token: bo, method: "PATCH", body });
+    expect((await edit({ body: "@Comment Ann, hi!" })).data.comment.mentions).toEqual([annId]);
+    expect((await edit({ body: "Invalid", mentions: [42] })).status).toBe(400);
+    expect((await thread(link.id, ann)).data.comments[0]).toMatchObject({ body: "@Comment Ann, hi!", mentions: [annId] });
+    expect((await edit({ body: "No mentions" })).data.comment.mentions).toBeUndefined();
+    expect((await edit({ body: "Explicit", mentions: [annId] })).data.comment.mentions).toEqual([annId]);
+    expect((await call(editPath, { token: bo, method: "DELETE" })).status).toBe(200);
+    using db = openDatabase(dataDir);
+    expect(db.query("SELECT user_id FROM comment_mentions WHERE comment_id = ?").all(comment.id)).toEqual([]);
+  });
+
+  test("ignores mentions in URL paths but matches an opening quote", async () => {
+    const alice = mint("alice@comments.test", "Alice");
+    const aliceId = (await state(alice)).me;
+    const group = (await call("/api/groups", { token: ann, body: { members: [aliceId] } })).data.group;
+    const link = await send(group.id);
+    const url = await post(link.id, ann, "https://www.tiktok.com/@alice/video/123");
+    expect(url.status).toBe(201);
+    expect(url.data.comment.mentions).toBeUndefined();
+    const quoted = await post(link.id, ann, 'Hey "@Alice"');
+    expect(quoted.status).toBe(201);
+    expect(quoted.data.comment.mentions).toEqual([aliceId]);
+  });
+
+  test("photo comments accept JSON-encoded and repeated mention fields", async () => {
+    const link = await send();
+    const path = api + `/api/links/${link.id}/comments`;
+    const upload = (mentions: string[]) => {
+      const body = new FormData();
+      body.set("photo", new Blob([PNG], { type: "image/png" }), "photo.png");
+      for (const id of mentions) body.append("mentions", id);
+      return fetch(path, { method: "POST", headers: { Authorization: `Bearer ${bo}` }, body });
+    };
+    for (const mentions of [[JSON.stringify([annId, boId])], [annId, boId, annId]]) {
+      const response = await upload(mentions);
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({ comment: { has_photo: true, mentions: [annId] } });
+    }
+    expect((await upload(["[broken"])).status).toBe(400);
+    expect((await thread(link.id, ann)).data.comments).toHaveLength(2);
   });
 
   test("commenting marks the link seen for the commenter", async () => {

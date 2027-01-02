@@ -198,10 +198,12 @@ private struct SwipeQueueComments: View {
     @State private var thread = LinkThread()
     @State private var selectedPerson: LinkUser?
 
+    private var groupID: Int? { model.inbox.links.first { $0.id == linkID }?.groupID }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                CommentThreadView(thread: thread, linkID: linkID) { selectedPerson = $0 }
+                CommentThreadView(thread: thread, linkID: linkID, groupID: groupID) { selectedPerson = $0 }
                     .padding(20)
             }
             .navigationTitle("Comments")
@@ -212,7 +214,7 @@ private struct SwipeQueueComments: View {
                         .accessibilityIdentifier("swipeQueue.comments.done")
                 }
             }
-            .safeAreaInset(edge: .bottom) { CommentComposer(thread: thread, linkID: linkID) }
+            .safeAreaInset(edge: .bottom) { CommentComposer(thread: thread, linkID: linkID, groupID: groupID) }
             .scrollDismissesKeyboard(.interactively)
             .personSheet($selectedPerson, onMessage: onMessage)
             .task { await thread.load(linkID, model: model) }

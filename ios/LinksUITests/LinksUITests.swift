@@ -929,6 +929,25 @@ final class LinksUITests: XCTestCase {
         XCTAssert(fullPhoto.waitForNonExistence(timeout: 5))
     }
 
+    func testCommentMentionAutocompleteAndSending() throws {
+        let link = try seed(by: server.friend)
+        let friendID = try server.state(as: server.friend).me
+        launch()
+        waitForRow(link, in: "toWatch").tap()
+        let field = app.textFields["comments.draft"]
+        XCTAssert(field.waitForExistence(timeout: 10))
+        type("@Fri", into: field)
+        let suggestion = app.buttons["comments.mention.\(friendID)"]
+        XCTAssert(suggestion.waitForExistence(timeout: 10))
+        suggestion.tap()
+        XCTAssert(suggestion.waitForNonExistence(timeout: 5))
+        app.buttons["comments.send"].tap()
+        let posted = try server.eventually("mentioned comment") {
+            try server.comments(link.id, as: server.friend).first { $0.body == "@Friend" }
+        }
+        XCTAssertEqual(posted.mentions, [friendID])
+    }
+
     func testCommentThreadCRUDAndUnreadState() throws {
         let note = "Sender note stays separate \(shortID())"
         let link = try seed(by: server.friend, note: note)
