@@ -426,6 +426,8 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     UNION SELECT s.person FROM seen s JOIN links l ON l.id = s.link_id JOIN group_members m ON m.group_id = l.group_id AND m.user_id = ?1
     UNION SELECT r.person FROM reactions r JOIN links l ON l.id = r.link_id JOIN group_members m ON m.group_id = l.group_id AND m.user_id = ?1
     UNION SELECT c.person FROM comments c JOIN links l ON l.id = c.link_id JOIN group_members m ON m.group_id = l.group_id AND m.user_id = ?1
+    UNION SELECT cm.user_id FROM comment_mentions cm JOIN comments c ON c.id = cm.comment_id
+      JOIN links l ON l.id = c.link_id JOIN group_members m ON m.group_id = l.group_id AND m.user_id = ?1
     UNION SELECT e.actor FROM group_events e JOIN group_members m ON m.group_id = e.group_id AND m.user_id = ?1
     UNION SELECT blocked FROM blocks WHERE blocker = ?1`;
 

@@ -90,6 +90,7 @@ const fakeWorkOS = Bun.serve({
           stranger: { id: "user_01STRANGER", email: "stranger@evil.test", email_verified: true },
           openSignup: { id: "user_OPENSIGNUP", email: "signup@example.test", email_verified: true },
           chatGuest: { id: "user_CHATGUEST", email: "chatguest@example.test", email_verified: true },
+          mentionGuest: { id: "user_MENTIONGUEST", email: "mentionguest@example.test", email_verified: true, first_name: "Mention Guest" },
           emailGuest: { id: "user_EMAILGUEST", email: "emailguest@example.test", email_verified: true },
           unverified: { id: "user_01UNVERIFIED", email: "friend2@team.test", email_verified: false },
           rude: { id: "user_01RUDE", email: "rude.person@team.test", email_verified: true, first_name: "Zonk" },
@@ -2879,6 +2880,23 @@ describe("comment threads", () => {
     expect((await call(editPath, { token: bo, method: "DELETE" })).status).toBe(200);
     using db = openDatabase(dataDir);
     expect(db.query("SELECT user_id FROM comment_mentions WHERE comment_id = ?").all(comment.id)).toEqual([]);
+  });
+
+  test("includes a former chat member in state when their only history is a mention", async () => {
+    const { data: { group } } = await call("/api/groups", { token: ann, body: { name: "Mention history" } });
+    const path = `/api/groups/${group.id}`;
+    const invite = await call(`${path}/link`, { token: ann, method: "POST" });
+    const guest = await signIn("mentionGuest", VERIFIER, invite.data.link.url.split("/invite/")[1]);
+    expect(guest).toMatchObject({ status: 200, data: { group_id: group.id } });
+    const { token, user: { id, name } } = guest.data;
+    const link = await send(group.id);
+    expect(await post(link.id, ann, `@${name}, watch this`)).toMatchObject({
+      status: 201, data: { comment: { mentions: [id] } },
+    });
+    expect((await call(path, { token, method: "DELETE" })).status).toBe(200);
+    expect((await state(token)).groups).toEqual([]);
+    expect((await state(bo)).users).not.toContainEqual(expect.objectContaining({ id }));
+    expect((await state(ann)).users).toContainEqual(expect.objectContaining({ id, name }));
   });
 
   test("ignores mentions in URL paths but matches an opening quote", async () => {
