@@ -151,6 +151,14 @@ struct LinkRow: View {
                         .font(.footnote.weight(unread ? .bold : .regular))
                         .foregroundStyle(unread ? Color.accentColor : .secondary)
                         .accessibilityIdentifier("comments.count.\(link.id)")
+                    if tab == .sent, let last = link.lastComment, !inbox.isBlocked(last.person) {
+                        let author = last.person == inbox.me ? "You" : inbox.name(of: last.person)
+                        Text("\(author): \(last.snippet)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .accessibilityIdentifier("comments.snippet.\(link.id)")
+                    }
                 }
             }
         }

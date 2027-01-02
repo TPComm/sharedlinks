@@ -460,6 +460,60 @@ final class LinksUITests: XCTestCase {
         waitFor(row, labelContaining: "Seen by Friend")
     }
 
+    func testSentShowsLatestCommentAndFiltersToLinksWithComments() throws {
+        let me = try server.state(as: server.me).me
+        let name = "Sent Replies \(shortID())"
+        let chat = try server.startChat(name: name, members: [me], as: server.friend)
+        leaveAfterwards(chat.id)
+        let replied = try server.add(uniqueURL(), to: chat.id, as: server.me)
+        _ = try server.addComment(replied.id, body: "Older reply", as: server.friend)
+        let latest = try server.addComment(replied.id, body: "Latest reply", as: server.friend)
+        let noReply = try server.add(uniqueURL(), to: chat.id, as: server.me)
+
+        launch()
+        app.tabBars.buttons["Sent"].tap()
+        pickChat(name)
+        let repliedRow = waitForRow(replied, in: "sent")
+        let noReplyRow = waitForRow(noReply, in: "sent")
+        XCTAssert(repliedRow.label.contains("Friend: Latest reply"), repliedRow.label)
+        XCTAssertFalse(repliedRow.label.contains("Older reply"), repliedRow.label)
+
+        let filter = app.buttons["sent.filter"]
+        filter.tap()
+        app.buttons["sent.filter.withComments"].tap()
+        XCTAssert(noReplyRow.waitForNonExistence(timeout: 5))
+        XCTAssert(repliedRow.exists)
+
+        let activity = app.buttons["activity.open"]
+        XCTAssert(activity.isHittable, "Activity should be reachable from Sent")
+        activity.tap()
+        XCTAssert(app.buttons["activity.comment.\(replied.id).\(latest.id)"].waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+
+        filter.tap()
+        app.buttons["sent.filter.all"].tap()
+        XCTAssert(noReplyRow.waitForExistence(timeout: 5))
+    }
+
+    func testSentWithCommentsOffersToShowAllWhenNothingMatches() throws {
+        let me = try server.state(as: server.me).me
+        let name = "Sent No Replies \(shortID())"
+        let chat = try server.startChat(name: name, members: [me], as: server.friend)
+        leaveAfterwards(chat.id)
+        let link = try server.add(uniqueURL(), to: chat.id, as: server.me)
+
+        launch()
+        app.tabBars.buttons["Sent"].tap()
+        pickChat(name)
+        let sentRow = waitForRow(link, in: "sent")
+        app.buttons["sent.filter"].tap()
+        app.buttons["sent.filter.withComments"].tap()
+        XCTAssert(sentRow.waitForNonExistence(timeout: 5))
+        XCTAssert(app.staticTexts["No Sent Links With Comments"].exists)
+        app.buttons["Show All Sent Links"].tap()
+        XCTAssert(sentRow.waitForExistence(timeout: 5))
+    }
+
     func testSearchFindsALinkByItsNote() throws {
         let word = "zebra\(shortID())"
         let match = try seed(by: server.friend, note: "Look, a \(word)")

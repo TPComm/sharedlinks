@@ -7,7 +7,8 @@ enum FeatureTour: String, CaseIterable, Identifiable {
     case profilePhoto, rollup, wrapped, sharedWithYou, nudge, swipeQueue, customReactions, favorites, chatInviteLink, dailyCatchUp, activity, senderCatchUp
     case walletInvitePass, queueSortAndFilter, commentPhotos, shareDrafts, sendToChat, searchFilters, chatSwitcher, linkBrowser
     case appIcon, friendRequests, personSheet, notificationActions, groupIcons, profilePhotoCrop, clipboardBanner, removeGroupMember
-    case instantShareSheet, commentMentions
+    case instantShareSheet
+    case sentCommentSnippets, commentMentions
 
     var id: String { rawValue }
 
@@ -139,6 +140,10 @@ enum FeatureTour: String, CaseIterable, Identifiable {
         case .instantShareSheet:
             Page(symbol: "paperplane", title: "Instant Send From the Share Sheet",
                  body: "Open Links from the iPhone share sheet, add a note if you like, then tap Send next to each chat that should get the link. Recent destinations are at the top, and you can search by chat or member name. Tap Done when you’re finished.",
+                 action: nil)
+        case .sentCommentSnippets:
+            Page(symbol: "bubble.left", title: "See Replies in Sent",
+                 body: "Sent shows a preview of the latest comment on each link. Choose With Comments from the filter to see just the links with replies.",
                  action: nil)
         case .commentMentions:
             Page(symbol: "at", title: "Mention People in Comments",
