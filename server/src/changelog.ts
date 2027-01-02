@@ -2,6 +2,7 @@ export const changelog: { date: string; changes: { title: string; detail: string
   {
     date: "2027-01-01",
     changes: [
+      { title: "Mention people in comments", detail: "Type @ in a comment and pick someone from the chat. Their comment notification tells them you mentioned them." },
       { title: "Instant Send from the iPhone share sheet", detail: "Preview your link, add an optional note, then tap Send next to each chat that should get it. Recent destinations are listed first, and you can search by chat or member name. Tap Done when you’re finished." },
     ],
   },

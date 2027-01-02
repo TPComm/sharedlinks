@@ -73,6 +73,7 @@ edit or delete your own comments, or report someone else's. Commenting marks the
 highlights new replies; read positions stay on this device, separate for each account. The
 sender's original note stays separate from the conversation. Tap the photo button beside the
 comment field to attach a photo, with or without a caption. Only people in the chat can see it.
+Type `@` in a comment to pick someone from the chat. Their comment notification says you mentioned them.
 
 Star a link on its page or in its row's long-press menu. **Favorites** shows your starred links,
 newest stars first, and Search can narrow to them. Stars are private and never send notifications.
@@ -528,8 +529,8 @@ Non-API pages are unaffected, and authenticated clients can always revoke a sess
 | POST / PUT | `/api/links/:id/react` | `{emoji}`: one standard Unicode emoji sequence (up to 64 UTF-8 bytes); `null` removes. Invalid values return 400 without changing the reaction. Use `PUT` for custom emoji so older servers reject the request instead of clearing the reaction |
 | POST | `/api/links/:id/refresh` | `{}` → `{link}`; fetch the preview again immediately, unless already pending |
 | PATCH / DELETE | `/api/links/:id` | `{note}` (sender only) / –; 403 if the sender blocked you |
-| GET/POST | `/api/links/:id/comments` | Chat members only. GET → `{comments}` oldest first (ties by id). POST JSON `{body}` for nonempty text, or multipart form data with one `photo` (JPEG or PNG, up to 2 MB and 4096px per side) and optional text `body`. Photo uploads return 403 when disabled. Text is trimmed and clipped to 1000 Unicode characters. POST → 201 `{comment}` and marks the link seen for the commenter. Comments are `{id, link_id, person, body, created_at, edited_at}` plus `has_photo: true` when attached; blocked authors and reported comments are hidden for the reader |
-| PATCH/DELETE | `/api/comments/:id` | Author only, while still in the chat. PATCH `{body}` → `{comment}` (sets `edited_at`; caption may be empty if there is a photo). DELETE → `{ok:true}`. Deleting a comment, link or account cascades its comment photos |
+| GET/POST | `/api/links/:id/comments` | Chat members only. GET → `{comments}` oldest first (ties by id). POST JSON `{body, mentions?}` for nonempty text, or multipart form data with one `photo` (JPEG or PNG, up to 2 MB and 4096px per side), optional text `body` and optional `mentions` (a JSON array of user IDs or repeated fields). Photo uploads return 403 when disabled. Text is trimmed and clipped to 1000 Unicode characters. POST → 201 `{comment}` and marks the link seen for the commenter. Comments are `{id, link_id, person, body, created_at, edited_at}` plus `has_photo: true` when attached and `mentions` (user IDs) when nonempty; blocked authors and reported comments are hidden for the reader |
+| PATCH/DELETE | `/api/comments/:id` | Author only, while still in the chat. PATCH `{body, mentions?}` → `{comment}` (sets `edited_at` and replaces mentions; caption may be empty if there is a photo). DELETE → `{ok:true}`. Deleting a comment, link or account cascades its comment photos and mentions |
 | GET | `/api/comments/:id/photo` | Returns the attached image bytes. Requires a signed-in current member who can see the comment; not publicly shareable or cacheable |
 | POST | `/api/reports` | `{link_id \| comment_id \| user_id, reason, details?}`; reason is `spam`, `offensive`, `harassment` or `other` → 201 |
 | POST | `/api/blocks` | `{user_id}` → `{blocked}` |
@@ -570,7 +571,10 @@ what the reader may see. The snippet is at most 120 Unicode characters; `at` is 
 creation time in Unix seconds, not its edit time. Comments stay separate from the sender's note.
 New comments alert every current chat member except the author, on devices with live app sessions.
 Members who muted the chat, reported the link, or blocked its sender or the commenter get no alert.
-Alerts identify the commenter and include a shortened comment preview; tapping opens the link.
+The server combines optional mention IDs with unambiguous `@Name` matches in the body,
+keeping only current chat members other than the author. Alerts identify the commenter and
+include a shortened comment preview; mentioned members see “mentioned you” and everyone else
+sees “commented.” Tapping opens the link.
 Edits, deletions and reports stay silent. Posting a comment marks the link seen for its author, so a
 first comment on someone else's unseen link leaves the author's Queue and lowers their badge. Other
 members' counts and badges don't change; the app tracks read threads locally.

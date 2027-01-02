@@ -70,6 +70,7 @@ export interface CommentRow {
   created_at: number;
   edited_at: number | null;
   has_photo?: boolean;
+  mentions?: string[];
 }
 
 export interface FriendRequestRow {
@@ -234,6 +235,7 @@ export function openDatabase(dataDir: string, legacyAllowedEmails: string[] = []
   migrateToV28(db);
   migrateToV29(db);
   migrateToV30(db);
+  migrateToV31(db);
   db.transaction(() => {
     const update = db.query("UPDATE links SET share_token = ? WHERE id = ? AND share_token IS NULL");
     for (const row of db.query("SELECT id FROM links WHERE share_token IS NULL").all() as { id: number }[]) {
@@ -471,6 +473,22 @@ function migrateToV30(db: Database) {
       db.exec("ALTER TABLE sessions ADD COLUMN last_build INTEGER");
     }
     db.exec("PRAGMA user_version = 30");
+  })();
+}
+
+function migrateToV31(db: Database) {
+  const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
+  if (user_version >= 31) return;
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS comment_mentions (
+        comment_id INTEGER NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (comment_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS comment_mentions_user ON comment_mentions(user_id);
+      PRAGMA user_version = 31;
+    `);
   })();
 }
 

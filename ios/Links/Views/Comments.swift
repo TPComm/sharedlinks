@@ -15,6 +15,8 @@ final class LinkThread {
     var loadingPhoto = false
     var editing: LinkComment?
     var editDraft = ""
+    private var draftMentions: Set<String> = []
+    private var editMentions: Set<String> = []
     var deleting: LinkComment?
     var reporting: LinkComment?
     private var reload = false
@@ -31,6 +33,11 @@ final class LinkThread {
     }
 
     var body: String { activeDraft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    func insertMention(_ member: LinkUser) {
+        activeDraft = CommentMentions.inserting(member, into: activeDraft)
+        if editing == nil { draftMentions.insert(member.id) } else { editMentions.insert(member.id) }
+    }
     var canSend: Bool {
         !saving && !loadingPhoto && loaded
             && LinkComment.isValidBody(activeDraft, hasPhoto: editing?.hasPhoto ?? (draftPhoto != nil))
@@ -62,17 +69,21 @@ final class LinkThread {
         loading = false
     }
 
-    func send(_ linkID: Int, model: AppModel) async {
+    func send(_ linkID: Int, members: [LinkUser], model: AppModel) async {
         guard canSend else { return }
         saving = true
         saveError = nil
         let editedComment = editing
+        let selected = editedComment == nil ? draftMentions : editMentions
+        let mentions = CommentMentions.mentionedIDs(in: body, members: members, selected: selected)
+            .filter { $0 != model.inbox.me && !model.inbox.isBlocked($0) }
         do {
             try await model.saveComment(linkID, comment: editedComment, body: body,
-                                        photo: editedComment == nil ? draftPhoto : nil)
+                                        photo: editedComment == nil ? draftPhoto : nil, mentions: mentions)
             if editedComment == nil {
                 draft = ""
                 draftPhoto = nil
+                draftMentions = []
             } else {
                 cancelEditing()
             }
@@ -101,11 +112,13 @@ final class LinkThread {
     func startEditing(_ comment: LinkComment) {
         editing = comment
         editDraft = comment.body
+        editMentions = Set(comment.mentions)
     }
 
     func cancelEditing() {
         editing = nil
         editDraft = ""
+        editMentions = []
     }
 
     func report(_ comment: LinkComment, reason: ReportReason, model: AppModel) async {
@@ -123,10 +136,15 @@ final class LinkThread {
     }
 }
 
+private func commentMembers(in inbox: InboxState, groupID: Int?) -> [LinkUser] {
+    inbox.group(groupID)?.members.compactMap { inbox.user($0) } ?? []
+}
+
 struct CommentThreadView: View {
     @Environment(AppModel.self) private var model
     @Bindable var thread: LinkThread
     let linkID: Int
+    let groupID: Int?
     let showPerson: @MainActor (LinkUser) -> Void
 
     var body: some View {
@@ -201,7 +219,7 @@ struct CommentThreadView: View {
                 if comment.hasPhoto && thread.loadError == nil {
                     CommentPhotoView(commentID: comment.id)
                 }
-                if !comment.body.isEmpty { Text(comment.body).textSelection(.enabled) }
+                if !comment.body.isEmpty { Text(highlightedBody(of: comment)).textSelection(.enabled) }
                 if mine {
                     HStack(spacing: 20) {
                         Button("Edit") { thread.startEditing(comment) }
@@ -223,6 +241,18 @@ struct CommentThreadView: View {
             .accessibilityIdentifier("comment.\(comment.id)")
             if !mine { Spacer(minLength: 28) }
         }
+    }
+    private func highlightedBody(of comment: LinkComment) -> AttributedString {
+        var body = AttributedString(comment.body)
+        let ids = Set(comment.mentions)
+        let members = commentMembers(in: model.inbox, groupID: groupID)
+        let former = model.inbox.users.filter { user in ids.contains(user.id) && !members.contains(where: { $0.id == user.id }) }
+        for range in CommentMentions.ranges(in: comment.body, members: members + former, mentioned: comment.mentions) {
+            guard let range = Range(range, in: body) else { continue }
+            body[range].font = .body.weight(.semibold)
+            body[range].foregroundColor = .accentColor
+        }
+        return body
     }
 }
 
@@ -285,6 +315,15 @@ struct CommentComposer: View {
     @State private var pickedPhoto: PhotosPickerItem?
     @Bindable var thread: LinkThread
     let linkID: Int
+    let groupID: Int?
+
+    private var members: [LinkUser] { commentMembers(in: model.inbox, groupID: groupID) }
+
+    private var suggestions: [LinkUser] {
+        guard thread.loaded, !thread.saving, let query = CommentMentions.query(in: thread.activeDraft) else { return [] }
+        let eligible = CommentMentions.eligibleMembers(members, me: model.inbox.me, blocked: model.inbox.blocked)
+        return CommentMentions.suggestions(for: query, among: eligible)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -313,6 +352,27 @@ struct CommentComposer: View {
                     }
                 }
             }
+            let matches = suggestions
+            if !matches.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(matches) { person in
+                            Button { thread.insertMention(person) } label: {
+                                HStack(spacing: 6) {
+                                    AvatarView(user: person, size: 24)
+                                    Text(person.name).font(.subheadline.weight(.medium))
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 44)
+                                .background(Color(uiColor: .secondarySystemBackground), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("comments.mention.\(person.id)")
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+            }
             HStack(alignment: .bottom, spacing: 10) {
                 if thread.editing == nil {
                     PhotosPicker(selection: $pickedPhoto, matching: .images) {
@@ -330,7 +390,7 @@ struct CommentComposer: View {
                     .accessibilityLabel("Comment")
                     .accessibilityIdentifier("comments.draft")
                 Button(thread.editing == nil ? "Send" : "Save") {
-                    Task { await thread.send(linkID, model: model) }
+                    Task { await thread.send(linkID, members: members, model: model) }
                 }
                 .fontWeight(.semibold)
                 .frame(minWidth: 44, minHeight: 44)

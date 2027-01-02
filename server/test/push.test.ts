@@ -646,6 +646,21 @@ describe("pushes", () => {
     await quiet();
   });
 
+  test("mentioned members get a different alert without bypassing chat mute", async () => {
+    const chat = (await call("/api/groups", { token: sam, body: { name: "Mentions", members: ["user_01ALEX", "user_01KIM"] } })).data.group;
+    const link = (await call("/api/links", { token: sam, body: { url: `${fakeOrigin.url.origin}/video?n=mentions`, group_id: chat.id } })).data.link;
+    const reply = async () => {
+      await settle();
+      sent = [];
+      expect((await call(`/api/links/${link.id}/comments`, { token: sam, body: { body: "@Alex, watch this" } })).status).toBe(201);
+      await settle();
+      return Object.fromEntries(sent.map(({ token, body }) => [token, body.aps.alert.body]));
+    };
+    expect(await reply()).toEqual({ [ALEX]: "mentioned you\n@Alex, watch this", [KIM]: "commented\n@Alex, watch this" });
+    await call(`/api/groups/${chat.id}`, { token: alex, method: "PATCH", body: { muted: true } });
+    expect(await reply()).toEqual({ [KIM]: "commented\n@Alex, watch this" });
+  });
+
   test("photo-only comments alert chat members without including the photo", async () => {
     const { data } = await call("/api/links", { token: sam, body: { url: `${fakeOrigin.url.origin}/video?n=comment-photo` } });
     await settle();

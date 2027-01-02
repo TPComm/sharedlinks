@@ -178,15 +178,17 @@ export class Pusher {
         name: string; chat: string; is_default: number;
       } | null;
     if (!comment) return;
-    const recipients = this.db.query(`SELECT m.user_id FROM group_members m WHERE m.group_id = ?1 AND m.user_id != ?2
+    const recipients = this.db.query(`SELECT m.user_id,
+      EXISTS (SELECT 1 FROM comment_mentions WHERE comment_id = ?5 AND user_id = m.user_id) AS mentioned
+      FROM group_members m WHERE m.group_id = ?1 AND m.user_id != ?2
       AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = m.user_id AND blocked IN (?2, ?3))
       AND NOT EXISTS (SELECT 1 FROM reports WHERE reporter = m.user_id AND (link_id = ?4 OR comment_id = ?5))`)
-      .all(comment.group_id, comment.person, comment.added_by, comment.link_id, commentId) as { user_id: string }[];
+      .all(comment.group_id, comment.person, comment.added_by, comment.link_id, commentId) as { user_id: string; mentioned: number }[];
     const title = !comment.is_default && comment.chat ? `${comment.name} in ${comment.chat}` : comment.name;
     await Promise.all(recipients.filter(({ user_id }) => !this.isMuted(comment.group_id, user_id))
-      .map(({ user_id }) => this.toPerson(user_id, "alert", (badge) => this.fit({
+      .map(({ user_id, mentioned }) => this.toPerson(user_id, "alert", (badge) => this.fit({
         aps: {
-          alert: { title, body: ["commented", null, comment.body || "Photo"] as const },
+          alert: { title, body: [mentioned ? "mentioned you" : "commented", null, comment.body || "Photo"] as const },
           badge, sound: "default", "thread-id": threadId(comment.group_id, comment.is_default), category: "COMMENT",
         },
         link_id: comment.link_id, group_id: comment.group_id, comment_id: commentId,

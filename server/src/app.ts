@@ -498,23 +498,26 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     link.last_comment = { person: summary.person, snippet: summary.snippet, at: summary.at };
   }
 
-  const commentFields = "comments.*, EXISTS (SELECT 1 FROM comment_photos WHERE comment_id = comments.id) AS photo_present";
-  function commentPayload({ photo_present, ...comment }: CommentRow & { photo_present: number }): CommentRow {
-    return photo_present ? { ...comment, has_photo: true } : comment;
+  const commentFields = `comments.*, EXISTS (SELECT 1 FROM comment_photos WHERE comment_id = comments.id) AS photo_present,
+    (SELECT json_group_array(user_id) FROM comment_mentions WHERE comment_id = comments.id) AS mention_ids`;
+  type CommentResult = CommentRow & { photo_present: number; mention_ids: string };
+  function commentPayload({ photo_present, mention_ids, ...comment }: CommentResult): CommentRow {
+    const mentions = JSON.parse(mention_ids) as string[];
+    return { ...comment, ...(photo_present ? { has_photo: true } : {}), ...(mentions.length ? { mentions } : {}) };
   }
 
   function commentsFor(id: number, me: string): CommentRow[] {
     const rows = db.query(`SELECT ${commentFields} FROM comments WHERE link_id = ?2
       AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker = ?1 AND blocked = comments.person)
       AND NOT EXISTS (SELECT 1 FROM reports WHERE reporter = ?1 AND comment_id = comments.id)
-      ORDER BY created_at, id`).all(me, id) as (CommentRow & { photo_present: number })[];
+      ORDER BY created_at, id`).all(me, id) as CommentResult[];
     return rows.map(commentPayload);
   }
 
   function commentOf(id: string, me: string, includeReported = false): CommentRow {
     const number = /^\d+$/.test(id) ? Number(id) : NaN;
     const row = Number.isSafeInteger(number)
-      ? db.query(`SELECT ${commentFields} FROM comments WHERE id = ?`).get(number) as (CommentRow & { photo_present: number }) | null
+      ? db.query(`SELECT ${commentFields} FROM comments WHERE id = ?`).get(number) as CommentResult | null
       : null;
     if (!row || !isVisible(row.link_id, me) || hasBlocked(me, row.person)
         || (!includeReported && db.query("SELECT 1 FROM reports WHERE reporter = ? AND comment_id = ?").get(me, row.id))) {
@@ -531,9 +534,57 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     return clean;
   }
 
+  function commentMentionIds(value: unknown): string[] {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.some((id) => typeof id !== "string")) {
+      throw new BadRequest("Mentions must be a list of user IDs.");
+    }
+    return value;
+  }
+
+  function formMentionIds(values: unknown[]): string[] {
+    const [first] = values;
+    if (values.length === 1 && typeof first === "string" && first.trimStart().startsWith("[")) {
+      let decoded: unknown;
+      try { decoded = JSON.parse(first); } catch { throw new BadRequest("Mentions must be a list of user IDs."); }
+      return commentMentionIds(decoded);
+    }
+    return commentMentionIds(values);
+  }
+
+  function replaceCommentMentions(commentId: number, linkId: number, me: string, body: string, explicit: string[]): string[] {
+    const members = db.query(`SELECT u.id, u.name FROM links l
+      JOIN group_members m ON m.group_id = l.group_id JOIN users u ON u.id = m.user_id
+      WHERE l.id = ?`).all(linkId) as Pick<UserRow, "id" | "name">[];
+    const requested = new Set(explicit);
+    const byName = new Map<string, string[]>();
+    for (const { id, name } of members) {
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const ids = byName.get(key) ?? [];
+      ids.push(id);
+      byName.set(key, ids);
+    }
+    if (body.includes("@") && byName.size) {
+      const names = [...byName.keys()].sort((a, b) => b.length - a.length)
+        .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      const pattern = new RegExp(`(?<![@\\p{L}\\p{M}\\p{N}_])@(${names.join("|")})(?![\\p{L}\\p{M}\\p{N}_])`, "gu");
+      for (const [, name] of body.toLowerCase().matchAll(pattern)) {
+        const ids = byName.get(name!)!;
+        if (ids.length === 1) requested.add(ids[0]!);
+      }
+    }
+    const mentions = members.filter(({ id }) => id !== me && requested.has(id)).map(({ id }) => id).sort();
+    db.run("DELETE FROM comment_mentions WHERE comment_id = ?", [commentId]);
+    const insert = db.query("INSERT INTO comment_mentions (comment_id, user_id) VALUES (?, ?)");
+    for (const id of mentions) insert.run(commentId, id);
+    return mentions;
+  }
+
   async function readComment(req: Request) {
     if (!COMMENT_UPLOAD.test(req.headers.get("content-type") ?? "")) {
-      return { body: commentBody((await readJson(req)).body) };
+      const { body, mentions } = await readJson(req);
+      return { body: commentBody(body), mentions: commentMentionIds(mentions) };
     }
     const form = await req.formData().catch(() => { throw new BadRequest("Couldn't read the photo upload."); });
     const photo = form.get("photo");
@@ -544,7 +595,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     if (photo.size > MAX_PHOTO_BYTES) throw new TooLarge("That photo is too big.");
     const body = commentBody(form.get("body") ?? "", true);
     const bytes = new Uint8Array(await photo.arrayBuffer());
-    return { body, photo: { bytes, type: validatePhoto(bytes) } };
+    return { body, mentions: formMentionIds(form.getAll("mentions")), photo: { bytes, type: validatePhoto(bytes) } };
   }
 
   /** One link as `me` sees it (see getState). Callers check it's visible to them first. */
@@ -1547,7 +1598,7 @@ export function createApp(config: Config, opts: AppOptions = {}) {
       GET: route<WithId>((req, me) => json({ comments: commentsFor(linkId(req, me), me) })),
       POST: route<WithId>(async (req, me) => {
         const id = linkId(req, me);
-        const { body, photo } = await readComment(req);
+        const { body, photo, mentions: explicit } = await readComment(req);
         const comment = asUser(me, () => {
           stillSees(id, me);
           const at = now();
@@ -1556,8 +1607,9 @@ export function createApp(config: Config, opts: AppOptions = {}) {
           // Replying means they've seen it. No "saw your link" push: the comment alert covers it.
           const nowSeen = db.run("INSERT OR IGNORE INTO seen (link_id, person, seen_at) VALUES (?, ?, ?)", [id, me, at]).changes > 0;
           if (nowSeen) recordSenderCatchUp(id, me);
+          const mentions = replaceCommentMentions(Number(lastInsertRowid), id, me, body, explicit);
           const row: CommentRow = { id: Number(lastInsertRowid), link_id: id, person: me, body, created_at: at, edited_at: null,
-            ...(photo ? { has_photo: true } : {}) };
+            ...(photo ? { has_photo: true } : {}), ...(mentions.length ? { mentions } : {}) };
           return { row, leftToWatch: nowSeen && (db.query("SELECT added_by FROM links WHERE id = ?").get(id) as { added_by: string }).added_by !== me };
         });
         if (comment.leftToWatch) push.badges([me]);
@@ -1568,11 +1620,13 @@ export function createApp(config: Config, opts: AppOptions = {}) {
     },
     "/api/comments/:id": {
       PATCH: route<WithId>(async (req, me) => {
-        const { body } = await readJson(req);
+        const { body, mentions } = await readJson(req);
         const comment = asUser(me, () => {
           const row = commentOf(req.params.id, me);
           if (row.person !== me) throw new AuthError("Only the author can change a comment.", 403);
-          db.run("UPDATE comments SET body = ?, edited_at = ? WHERE id = ?", [commentBody(body, row.has_photo), now(), row.id]);
+          const clean = commentBody(body, row.has_photo);
+          db.run("UPDATE comments SET body = ?, edited_at = ? WHERE id = ?", [clean, now(), row.id]);
+          replaceCommentMentions(row.id, row.link_id, me, clean, commentMentionIds(mentions));
           return commentOf(req.params.id, me);
         });
         return json({ comment });
