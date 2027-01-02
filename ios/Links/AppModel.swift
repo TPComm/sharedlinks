@@ -741,17 +741,15 @@ final class AppModel {
         }
         requestingNotifications = true
 
-        // The system request isn't cancellable. Give SpringBoard time on cold boots, but don't
-        // leave onboarding stuck if it never answers. Presentation still waits for activation.
-        let timeout = Task {
-            try await Task.sleep(for: self.notificationPermissionTimeout)
-            tourLog.notice("Notification authorization timed out; continuing onboarding when active")
+        let settingsTimeout = Task {
+            try await Task.sleep(for: self.notificationSettingsTimeout)
+            tourLog.notice("Notification settings lookup timed out; continuing onboarding when active")
             finishNotificationPermission()
         }
         Task {
-            defer { timeout.cancel() }
             let center = UNUserNotificationCenter.current()
             let status = await center.notificationSettings().authorizationStatus
+            settingsTimeout.cancel()
             guard !finishedNotificationPermission else { return }
             if status != .notDetermined {
                 tourLog.notice("Skipping notification request; authorization status is \(status.rawValue, privacy: .public)")
@@ -767,6 +765,7 @@ final class AppModel {
             }
             requestingNotifications = true
             tourLog.notice("Starting notification authorization request")
+            // SpringBoard can show this prompt late, and the request can't be cancelled.
             do {
                 let granted = try await center.requestAuthorization(options: [.alert, .badge, .sound])
                 tourLog.notice("Notification authorization returned; granted=\(granted, privacy: .public)")
@@ -777,9 +776,9 @@ final class AppModel {
         }
     }
 
-    private var notificationPermissionTimeout: Duration {
+    private var notificationSettingsTimeout: Duration {
         #if DEBUG
-        // A slow CI Simulator can take over 75 s to show the prompt; let the UI tests see it first.
+        // The settings lookup can take over 75 s on a slow CI Simulator.
         if let seconds = ProcessInfo.processInfo.environment["LINKS_TEST_NOTIFICATION_TIMEOUT_SECONDS"].flatMap(Double.init) {
             return .seconds(seconds)
         }
